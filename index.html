@@ -2576,13 +2576,27 @@
             }
           });
 
+          // Nhận diện đáp án ("Trả lời: A" / "Đáp án: A") và "Giải thích:" nằm ngay trong từng khối câu hỏi (ngân hàng chương)
+          let inlineExplanation = explanationMap[qNum] || '';
+          const lastOpt = options[options.length - 1];
+          if (lastOpt) {
+            const inlineMatch = lastOpt.text.match(/^(.*?)\s*(?:Trả\s*lời|Đáp\s*án)\s*[:\-]?\s*([ABCD])\b\s*(?:Giải\s*thích\s*[:\-]?\s*([\s\S]*))?$/i);
+            if (inlineMatch) {
+              lastOpt.text = inlineMatch[1].trim();
+              if (!correct) correct = inlineMatch[2].toUpperCase();
+              if (inlineMatch[3] && inlineMatch[3].trim()) {
+                inlineExplanation = inlineMatch[3].trim();
+              }
+            }
+          }
+
           questions.push({
             id: qNum,
             source: `Câu gốc ${qNum}`,
             text: questionText,
             options,
             correct,
-            explanation: explanationMap[qNum] || ''
+            explanation: inlineExplanation
           });
         }
       });
