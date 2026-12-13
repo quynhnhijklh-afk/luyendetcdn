@@ -674,7 +674,7 @@
     }
 
     function getCoursesList() {
-      const set = new Set(['Tài chính doanh nghiệp', 'Kế toán tài chính căn bản']);
+      const set = new Set(['Tài chính doanh nghiệp', 'Kế toán tài chính căn bản', 'COB2']);
       getAllExams().forEach(e => {
         if (e.course) set.add(e.course);
       });
@@ -910,7 +910,8 @@
       const totalCourseQuestions = courseExams.reduce((acc, e) => acc + e.questions.length, 0);
       const subtitleMap = {
         'Tài chính doanh nghiệp': 'Cấu trúc KTHP tham khảo: 25 câu, 50 - 60 phút. Ngân hàng đề được biên soạn sát giáo trình Tài chính doanh nghiệp (Ross, 12e) và các đề thi UEH.',
-        'Kế toán tài chính căn bản': 'Ngân hàng trắc nghiệm 500 câu chuẩn IFRS (Kieso) theo từng chương, bộ Quiz KTTCCB và đề kiểm tra giữa kỳ / tổng hợp có đáp án & giải thích chi tiết.'
+        'Kế toán tài chính căn bản': 'Ngân hàng trắc nghiệm 500 câu chuẩn IFRS (Kieso) theo từng chương, bộ Quiz KTTCCB và đề kiểm tra giữa kỳ / tổng hợp có đáp án & giải thích chi tiết.',
+        'COB2': 'Học phần Tiếng Anh thương mại 2 (COB2) — Tích hợp trình phát Audio 2 phần Listening, trắc nghiệm từ vựng, đọc hiểu T/F/NG và bài mẫu viết báo cáo.'
       };
       const mixId = `random-mix:${slugifyCourse(courseName)}`;
 
@@ -1425,10 +1426,13 @@
       const title = document.getElementById('setup-title').value.trim() || ex.title;
       const mode = document.querySelector('input[name="examMode"]:checked')?.value || 'timed';
       const durationMinutes = Math.max(1, parseInt(document.getElementById('setup-duration').value || '50', 10));
-      const qCount = Math.min(ex.questions.length, Math.max(1, parseInt(document.getElementById('setup-qcount').value || '25', 10)));
+      const isSectionedExam = ex.questions.some(q => !!q.sectionTitle);
+      const qCount = isSectionedExam
+        ? ex.questions.length
+        : Math.min(ex.questions.length, Math.max(1, parseInt(document.getElementById('setup-qcount').value || '25', 10)));
       const scale = parseInt(document.getElementById('setup-scale').value || '10', 10);
-      const layout = document.getElementById('setup-layout').value || 'single';
-      const shuffleQ = document.getElementById('setup-shuffle-q').checked;
+      const layout = isSectionedExam ? 'section' : (document.getElementById('setup-layout').value || 'single');
+      const shuffleQ = isSectionedExam ? false : document.getElementById('setup-shuffle-q').checked;
       const shuffleOpt = document.getElementById('setup-shuffle-opt').checked;
 
       let pool = [...ex.questions];
@@ -1439,10 +1443,10 @@
 
       const letters = ['A', 'B', 'C', 'D'];
       const preparedQuestions = pool.map((q, idx) => {
-        let opts = q.options.map(o => ({ ...o }));
+        let opts = (q.options || []).map(o => ({ ...o }));
         let newCorrect = q.correct;
 
-        if (shuffleOpt && opts.length === 4) {
+        if (shuffleOpt && opts.length === 4 && (!q.type || q.type === 'mc')) {
           const correctObj = opts.find(o => o.key === q.correct);
           opts = shuffleArray(opts).map((o, i) => ({
             key: letters[i],
@@ -1457,6 +1461,14 @@
         return {
           index: idx + 1,
           originalId: q.id,
+          sectionTitle: q.sectionTitle || '',
+          sectionSub: q.sectionSub || '',
+          partHeader: q.partHeader || '',
+          type: q.type || 'mc', // 'mc' | 'gapfill' | 'essay'
+          audioId: q.audioId || null,
+          passageHtml: q.passageHtml || '',
+          blanks: q.blanks || null,
+          sampleAnswer: q.sampleAnswer || '',
           source: q.source || `Câu gốc ${q.id}`,
           text: q.text,
           tableHtml: q.tableHtml || '',
@@ -1476,7 +1488,7 @@
         remainingSeconds: durationMinutes * 60,
         elapsedSeconds: 0,
         scale,
-        layout, // 'single' | 'all'
+        layout, // 'single' | 'all' | 'section'
         currentIndex: 0,
         answers: {}, // { [questionIndex]: 'A' | 'B' | 'C' | 'D' }
         flagged: {}, // { [questionIndex]: true }
@@ -1490,8 +1502,278 @@
     }
 
     // =========================================================================
-    // 7. MÀN HÌNH 3: ĐANG LÀM BÀI (GIỐNG ẢNH 1)
+    // 7. MÀN HÌNH 3: ĐANG LÀM BÀI (GIỐNG ẢNH 1 + HỖ TRỢ AUDIO, GAP-FILL, ESSAY)
     // =========================================================================
+    const COB2_AUDIO_SCRIPTS = {
+      audio1: {
+        title: 'Audio 1 — Section I, Part 1: Corporate Mergers, Acquisitions & Financial Restructuring',
+        durationLabel: '01:55',
+        transcript: `Listen to a business podcast discussing modern survival strategies for startups and established companies.
+In today's unpredictable economy, businesses must be strategic about how they fund and grow their operations. Many early-stage founders are turning to bootstrapping, building their companies using personal finances and operating revenues rather than seeking outside capital. The biggest advantage here is control. Founders keep 100% equity and don't have to answer to external creditors or venture capitalists. However, as companies scale, some look toward growth through acquisition. While buying a smaller rival can quickly boost market share, skipping thorough due diligence can be fatal. Without carefully inspecting the target firm's books, a buyer might inherit massive hidden liabilities or discover falsified financial statements after the deal closes. Meanwhile, in a highly volatile market, established firms must constantly innovate to fend off aggressive newcomers. Simply cutting prices isn't enough. Companies need to protect their intellectual property and maintain a unique competitive edge. Internally, adopting an agile management approach allows different departments to align their objectives and respond simultaneously to sudden shifts in consumer demand. Finally, smart marketers are increasingly using cross-promotion, partnering with non-competing brands to bundle complementary services, allowing both businesses to capture a much broader clientele at a fraction of traditional advertising costs.`
+      },
+      audio2: {
+        title: 'Audio 2 — Section I, Part 2: Modern Retail Strategy & Supply Chain Agility',
+        durationLabel: '01:48',
+        transcript: `Narrator: Listen to a lecture on sustainable business expansion and complete the summary.
+In today's competitive landscape, achieving long-term sustainability requires more than just cutting costs. Companies must constantly enhance their product features to meet the evolving demands of their target clientele. When launching a new product line, businesses often conduct thorough market research to pinpoint untapped market segments. However, rapid expansion can sometimes incur significant operational expenses. To offset these initial costs, managers need to closely monitor key performance metrics and optimize their supply chain. For instance, ensuring that suppliers replenish inventory on time prevents production bottlenecks. Furthermore, maintaining high ethical standards and avoiding misleading advertising will build lasting credibility with consumers and investors alike.`
+      }
+    };
+
+    let audioPlayerState = {
+      playingId: null,
+      pausedId: null,
+      uploadedUrls: {}, // { audio1: blobUrl, audio2: blobUrl }
+      uploadedNames: {}
+    };
+
+    function stopAllAudioPlayback() {
+      if (window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
+      ['audio1', 'audio2'].forEach(aid => {
+        const el = document.getElementById(`html-audio-${aid}`);
+        if (el && !el.paused) {
+          el.pause();
+        }
+      });
+      audioPlayerState.playingId = null;
+      audioPlayerState.pausedId = null;
+    }
+
+    function handleCustomAudioFile(audioId, event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      stopAllAudioPlayback();
+      if (audioPlayerState.uploadedUrls[audioId]) {
+        URL.revokeObjectURL(audioPlayerState.uploadedUrls[audioId]);
+      }
+      audioPlayerState.uploadedUrls[audioId] = URL.createObjectURL(file);
+      audioPlayerState.uploadedNames[audioId] = file.name;
+      showToast(`Đã nạp tệp âm thanh "${file.name}" cho ${audioId === 'audio1' ? 'Audio 1' : 'Audio 2'}!`, 'success');
+      renderCurrentView();
+    }
+
+    function toggleBuiltInAudio(audioId) {
+      const customUrl = audioPlayerState.uploadedUrls[audioId];
+      if (customUrl) {
+        const audioEl = document.getElementById(`html-audio-${audioId}`);
+        if (!audioEl) return;
+        if (audioEl.paused) {
+          stopAllAudioPlayback();
+          audioEl.play();
+          audioPlayerState.playingId = audioId;
+        } else {
+          audioEl.pause();
+          audioPlayerState.playingId = null;
+          audioPlayerState.pausedId = audioId;
+        }
+        updateAudioControlsUI();
+        return;
+      }
+
+      // Sử dụng Web Speech API (giọng đọc tiếng Anh chuẩn tích hợp sẵn trong trình duyệt)
+      if (!('speechSynthesis' in window)) {
+        showToast('Trình duyệt không hỗ trợ đọc tự động. Vui lòng chọn tệp MP3/WAV của bạn.', 'warning');
+        return;
+      }
+
+      if (audioPlayerState.playingId === audioId && window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
+        window.speechSynthesis.pause();
+        audioPlayerState.playingId = null;
+        audioPlayerState.pausedId = audioId;
+        updateAudioControlsUI();
+        return;
+      }
+
+      if (audioPlayerState.pausedId === audioId && window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+        audioPlayerState.playingId = audioId;
+        audioPlayerState.pausedId = null;
+        updateAudioControlsUI();
+        return;
+      }
+
+      stopAllAudioPlayback();
+      const scriptObj = COB2_AUDIO_SCRIPTS[audioId];
+      if (!scriptObj) return;
+
+      const utterance = new SpeechSynthesisUtterance(scriptObj.transcript);
+      utterance.lang = 'en-US';
+      const rateEl = document.getElementById(`audio-rate-${audioId}`);
+      utterance.rate = rateEl ? parseFloat(rateEl.value) : 0.95;
+
+      const voices = window.speechSynthesis.getVoices();
+      const enVoice = voices.find(v => /en-(US|GB)/i.test(v.lang) && /Natural|Google|Samantha|Daniel|Microsoft/i.test(v.name))
+        || voices.find(v => /en/i.test(v.lang));
+      if (enVoice) utterance.voice = enVoice;
+
+      utterance.onend = () => {
+        audioPlayerState.playingId = null;
+        audioPlayerState.pausedId = null;
+        updateAudioControlsUI();
+      };
+      utterance.onerror = () => {
+        audioPlayerState.playingId = null;
+        audioPlayerState.pausedId = null;
+        updateAudioControlsUI();
+      };
+
+      audioPlayerState.playingId = audioId;
+      audioPlayerState.pausedId = null;
+      window.speechSynthesis.speak(utterance);
+      updateAudioControlsUI();
+    }
+
+    function restartBuiltInAudio(audioId) {
+      const customUrl = audioPlayerState.uploadedUrls[audioId];
+      if (customUrl) {
+        const audioEl = document.getElementById(`html-audio-${audioId}`);
+        if (audioEl) {
+          stopAllAudioPlayback();
+          audioEl.currentTime = 0;
+          audioEl.play();
+          audioPlayerState.playingId = audioId;
+          updateAudioControlsUI();
+        }
+        return;
+      }
+      stopAllAudioPlayback();
+      toggleBuiltInAudio(audioId);
+    }
+
+    function updateAudioControlsUI() {
+      ['audio1', 'audio2'].forEach(aid => {
+        const btn = document.getElementById(`audio-play-btn-${aid}`);
+        const badge = document.getElementById(`audio-status-badge-${aid}`);
+        if (!btn) return;
+        const isPlaying = audioPlayerState.playingId === aid;
+        const isPaused = audioPlayerState.pausedId === aid;
+        btn.innerHTML = isPlaying
+          ? '<span>⏸</span><span>Tạm dừng nghe</span>'
+          : isPaused
+          ? '<span>▶</span><span>Tiếp tục nghe</span>'
+          : '<span>▶</span><span>Bấm để nghe Audio</span>';
+        if (badge) {
+          badge.textContent = isPlaying ? 'Đang phát...' : isPaused ? 'Đã tạm dừng' : 'Sẵn sàng';
+          badge.className = isPlaying
+            ? 'text-[11.5px] font-semibold text-[#f26522] animate-pulse'
+            : 'text-[11.5px] text-gray-500';
+        }
+      });
+    }
+
+    function renderAudioPlayerWidget(audioId) {
+      const info = COB2_AUDIO_SCRIPTS[audioId];
+      if (!info) return '';
+      const customUrl = audioPlayerState.uploadedUrls[audioId];
+      const customName = audioPlayerState.uploadedNames[audioId];
+      const isPlaying = audioPlayerState.playingId === audioId;
+      const isPaused = audioPlayerState.pausedId === audioId;
+
+      return `
+        <div class="mb-4 p-3.5 bg-[#f0f7f7] border border-[#b8d8d8] rounded-[3px]">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+            <div class="flex items-center gap-2">
+              <span class="w-7 h-7 rounded-full bg-[#005555] text-white flex items-center justify-center text-[13px] shrink-0">🎧</span>
+              <div>
+                <div class="text-[13.5px] font-bold text-[#005555]">${escapeHtml(info.title)}</div>
+                <div class="text-[11.5px] text-gray-600">
+                  ${customName ? `Tệp đang nạp: <strong>${escapeHtml(customName)}</strong>` : `Giọng đọc tiếng Anh tích hợp sẵn (${info.durationLabel}) • Hoặc nạp tệp MP3/WAV của bạn`}
+                </div>
+              </div>
+            </div>
+            <span id="audio-status-badge-${audioId}" class="${isPlaying ? 'text-[11.5px] font-semibold text-[#f26522] animate-pulse' : 'text-[11.5px] text-gray-500'}">
+              ${isPlaying ? 'Đang phát...' : isPaused ? 'Đã tạm dừng' : 'Sẵn sàng'}
+            </span>
+          </div>
+
+          ${
+            customUrl
+              ? `<audio id="html-audio-${audioId}" src="${customUrl}" controls class="w-full h-9 mb-2" onended="audioPlayerState.playingId=null;updateAudioControlsUI()"></audio>`
+              : ''
+          }
+
+          <div class="flex flex-wrap items-center gap-2.5">
+            <button type="button" id="audio-play-btn-${audioId}" onclick="toggleBuiltInAudio('${audioId}')"
+              class="px-3.5 py-1.5 text-[13px] font-semibold text-white bg-[#005555] hover:bg-[#004242] rounded-[3px] inline-flex items-center gap-1.5 transition-colors">
+              <span>${isPlaying ? '⏸' : '▶'}</span>
+              <span>${isPlaying ? 'Tạm dừng nghe' : isPaused ? 'Tiếp tục nghe' : 'Bấm để nghe Audio'}</span>
+            </button>
+
+            <button type="button" onclick="restartBuiltInAudio('${audioId}')"
+              class="px-3 py-1.5 text-[12.5px] font-medium text-gray-700 bg-white hover:bg-gray-100 border border-gray-300 rounded-[3px] transition-colors">
+              ↺ Nghe lại từ đầu
+            </button>
+
+            ${
+              !customUrl
+                ? `<label class="inline-flex items-center gap-1 text-[12px] text-gray-600 bg-white px-2.5 py-1.5 border border-gray-300 rounded-[3px]">
+                    <span>Tốc độ:</span>
+                    <select id="audio-rate-${audioId}" onchange="if(audioPlayerState.playingId==='${audioId}') restartBuiltInAudio('${audioId}')" class="bg-transparent font-semibold text-gray-800 focus:outline-none">
+                      <option value="0.8">0.8x</option>
+                      <option value="0.95" selected>1.0x</option>
+                      <option value="1.15">1.15x</option>
+                    </select>
+                  </label>`
+                : ''
+            }
+
+            <label class="ml-auto cursor-pointer px-3 py-1.5 text-[12px] font-medium text-[#f26522] bg-[#fff6f2] hover:bg-[#ffe9df] border border-[#fbd5c0] rounded-[3px] transition-colors">
+              <span>📁 Chọn file MP3/WAV riêng</span>
+              <input type="file" accept="audio/*" class="hidden" onchange="handleCustomAudioFile('${audioId}', event)" />
+            </label>
+          </div>
+        </div>
+      `;
+    }
+
+    function updateGapFillAnswer(qIdx, blankIdx, val) {
+      if (!state.activeAttempt) return;
+      const cur = Array.isArray(state.activeAttempt.answers[qIdx]) ? [...state.activeAttempt.answers[qIdx]] : [];
+      cur[blankIdx] = val;
+      const hasAny = cur.some(v => v && v.trim().length > 0);
+      if (hasAny) {
+        state.activeAttempt.answers[qIdx] = cur;
+      } else {
+        delete state.activeAttempt.answers[qIdx];
+      }
+      saveActiveAttempt();
+      const statusEl = document.getElementById(`q-status-${qIdx}`);
+      if (statusEl) statusEl.textContent = hasAny ? 'Đã trả lời' : 'Chưa trả lời';
+      const navBtn = document.getElementById(`qn-btn-${qIdx}`);
+      if (navBtn) {
+        if (hasAny) navBtn.classList.add('answered');
+        else navBtn.classList.remove('answered');
+      }
+    }
+
+    function updateEssayAnswer(qIdx, val) {
+      if (!state.activeAttempt) return;
+      if (val && val.trim().length > 0) {
+        state.activeAttempt.answers[qIdx] = val;
+      } else {
+        delete state.activeAttempt.answers[qIdx];
+      }
+      saveActiveAttempt();
+      const words = val.trim() ? val.trim().split(/\s+/).length : 0;
+      const wcEl = document.getElementById(`essay-wc-${qIdx}`);
+      if (wcEl) wcEl.textContent = `${words} từ`;
+      const statusEl = document.getElementById(`q-status-${qIdx}`);
+      if (statusEl) statusEl.textContent = words > 0 ? 'Đã trả lời' : 'Chưa trả lời';
+      const navBtn = document.getElementById(`qn-btn-${qIdx}`);
+      if (navBtn) {
+        if (words > 0) navBtn.classList.add('answered');
+        else navBtn.classList.remove('answered');
+      }
+    }
+
+    function isQuestionAnswered(att, idx) {
+      const ans = att.answers[idx];
+      if (!ans) return false;
+      if (Array.isArray(ans)) return ans.some(v => v && v.trim().length > 0);
+      return String(ans).trim().length > 0;
+    }
+
     function renderExamView() {
       const att = state.activeAttempt;
       if (!att) {
@@ -1500,28 +1782,171 @@
       }
 
       const totalQ = att.questions.length;
-      const answeredCount = Object.keys(att.answers).length;
+      const answeredCount = att.questions.filter((_, i) => isQuestionAnswered(att, i)).length;
       const progressPct = Math.round((answeredCount / totalQ) * 100);
       const isSingle = att.layout === 'single';
+      const isSectionLayout = att.layout === 'section';
 
-      // Tạo HTML cho câu hỏi (1 câu hoặc tất cả câu)
-      const questionsToRender = isSingle ? [att.questions[att.currentIndex]] : att.questions;
+      // Xác định danh sách các phần (Section) nếu đề chia theo phần
+      const sectionList = [];
+      att.questions.forEach((q, i) => {
+        if (q.sectionTitle) {
+          const existing = sectionList.find(s => s.title === q.sectionTitle);
+          if (existing) {
+            existing.endIdx = i;
+          } else {
+            sectionList.push({ title: q.sectionTitle, sub: q.sectionSub || '', startIdx: i, endIdx: i });
+          }
+        }
+      });
+      const activeSectionObj = isSectionLayout && sectionList.length > 0
+        ? (sectionList.find(s => att.currentIndex >= s.startIdx && att.currentIndex <= s.endIdx) || sectionList[0])
+        : null;
+      const activeSectionIndex = activeSectionObj ? sectionList.indexOf(activeSectionObj) : -1;
+
+      // Tạo HTML cho câu hỏi (1 câu, 1 phần trọn vẹn, hoặc tất cả câu)
+      const questionsToRender = isSingle
+        ? [att.questions[att.currentIndex]]
+        : isSectionLayout && activeSectionObj
+        ? att.questions.slice(activeSectionObj.startIdx, activeSectionObj.endIdx + 1)
+        : att.questions;
+
+      const renderedAudios = new Set();
+      const renderedPassages = new Set();
 
       const questionsHtml = questionsToRender
         .map(q => {
           const qIdx = q.index - 1;
           const userAns = att.answers[qIdx];
+          const answered = isQuestionAnswered(att, qIdx);
           const isFlagged = !!att.flagged[qIdx];
           const isRevealed = !!att.revealed[qIdx];
+          const prevQ = qIdx > 0 ? att.questions[qIdx - 1] : null;
+          const showSectionBanner = q.sectionTitle && (!prevQ || prevQ.sectionTitle !== q.sectionTitle);
+          const showPartHeader = q.partHeader && (!prevQ || prevQ.partHeader !== q.partHeader);
+
+          const shouldRenderAudio = q.audioId && !renderedAudios.has(q.audioId);
+          if (shouldRenderAudio) renderedAudios.add(q.audioId);
+
+          const shouldRenderPassage = q.passageHtml && !renderedPassages.has(q.passageHtml);
+          if (shouldRenderPassage) renderedPassages.add(q.passageHtml);
+
+          let bodyContentHtml = '';
+
+          if (q.type === 'gapfill' && Array.isArray(q.blanks)) {
+            const userBlanks = Array.isArray(userAns) ? userAns : [];
+            bodyContentHtml = `
+              <div class="bg-[#f8fafc] border border-gray-200 rounded-[3px] p-4 text-[14.5px] text-gray-800 leading-[2.2] mb-4">
+                ${q.text.replace(/\((\d+)\)\s*_{3,}/g, (_, numStr) => {
+                  const bIdx = parseInt(numStr, 10) - 1;
+                  const val = escapeHtml(userBlanks[bIdx] || '');
+                  const correctWord = q.blanks[bIdx] || '';
+                  let inputStyle = 'border-b-2 border-[#005555] bg-white text-gray-900';
+                  if (att.mode === 'practice' && isRevealed) {
+                    const isRight = (userBlanks[bIdx] || '').trim().toLowerCase() === correctWord.toLowerCase();
+                    inputStyle = isRight
+                      ? 'border-b-2 border-green-600 bg-green-50 text-green-900 font-semibold'
+                      : 'border-b-2 border-red-500 bg-red-50 text-red-900 font-semibold';
+                  }
+                  return `<span class="inline-flex items-center mx-1">
+                    <strong class="text-[#f26522] text-[13px] mr-1">(${numStr})</strong>
+                    <input type="text" value="${val}" placeholder="1 word..."
+                      oninput="updateGapFillAnswer(${qIdx}, ${bIdx}, this.value)"
+                      class="w-32 sm:w-36 px-2 py-0.5 text-[14px] rounded-t-[2px] focus:outline-none focus:bg-[#fff8f4] ${inputStyle}" />
+                  </span>`;
+                })}
+              </div>
+            `;
+          } else if (q.type === 'essay') {
+            const essayText = typeof userAns === 'string' ? userAns : '';
+            const wordCount = essayText.trim() ? essayText.trim().split(/\s+/).length : 0;
+            bodyContentHtml = `
+              <div class="text-[14.5px] text-gray-800 leading-relaxed whitespace-pre-line mb-3">${escapeHtml(q.text)}</div>
+              ${q.tableHtml || ''}
+              <div class="mt-3">
+                <div class="flex items-center justify-between text-[12.5px] text-gray-600 mb-1.5">
+                  <span class="font-semibold">Bài viết của bạn (khuyến nghị 150–180 từ):</span>
+                  <span id="essay-wc-${qIdx}" class="font-bold text-[#005555]">${wordCount} từ</span>
+                </div>
+                <textarea rows="9" oninput="updateEssayAnswer(${qIdx}, this.value)"
+                  placeholder="Nhập nội dung Business Performance Report của bạn tại đây..."
+                  class="w-full p-3.5 border border-gray-300 rounded-[3px] text-[14px] leading-relaxed focus:outline-none focus:border-[#005555]">${escapeHtml(essayText)}</textarea>
+              </div>
+            `;
+          } else {
+            bodyContentHtml = `
+              <div class="text-[14.5px] text-gray-800 leading-relaxed whitespace-pre-line mb-4">${escapeHtml(q.text)}</div>
+              ${q.tableHtml || ''}
+
+              <div class="space-y-2.5 mt-3">
+                ${q.options
+                  .map(opt => {
+                    const isChecked = userAns === opt.key;
+                    const letterLower = opt.key.toLowerCase();
+                    let extraOptClass = 'hover:bg-gray-50 border-transparent';
+                    if (isChecked) {
+                      extraOptClass = 'bg-[#f8fafc] border-gray-200';
+                    }
+                    if (att.mode === 'practice' && isRevealed) {
+                      if (opt.key === q.correct) {
+                        extraOptClass = 'bg-green-50 border-green-300 text-green-900 font-medium';
+                      } else if (isChecked && opt.key !== q.correct) {
+                        extraOptClass = 'bg-red-50 border-red-300 text-red-900';
+                      }
+                    }
+
+                    return `
+                      <label onclick="selectAnswer(${qIdx}, '${opt.key}')"
+                        class="flex items-start gap-3 p-2 rounded-[3px] border cursor-pointer transition-colors ${extraOptClass}">
+                        <input type="radio" name="q_opt_${qIdx}" value="${opt.key}" ${isChecked ? 'checked' : ''}
+                          class="mt-1 w-4 h-4 accent-[#005555] shrink-0 cursor-pointer" />
+                        <div class="text-[14px] leading-snug text-gray-800">
+                          <span class="font-normal mr-1">${letterLower}.</span>
+                          <span>${escapeHtml(opt.text)}</span>
+                        </div>
+                      </label>
+                    `;
+                  })
+                  .join('')}
+              </div>
+
+              ${
+                userAns
+                  ? `<div class="mt-3">
+                      <button type="button" onclick="clearAnswer(${qIdx})" class="text-[12px] text-gray-500 hover:text-[#f26522] underline">
+                        Xóa lựa chọn của tôi
+                      </button>
+                    </div>`
+                  : ''
+              }
+            `;
+          }
 
           return `
+            ${
+              showSectionBanner
+                ? `<div class="mb-4 mt-1 px-4 py-3 bg-[#005555] text-white font-bold text-[15px] rounded-[2px] border-l-4 border-[#f26522] flex flex-wrap items-center justify-between gap-2">
+                    <span>${escapeHtml(q.sectionTitle)}</span>
+                    ${q.sectionSub ? `<span class="text-[12.5px] font-normal text-white/90">${escapeHtml(q.sectionSub)}</span>` : ''}
+                  </div>`
+                : ''
+            }
+            ${shouldRenderAudio ? renderAudioPlayerWidget(q.audioId) : ''}
+            ${
+              showPartHeader
+                ? `<div class="mb-3 mt-2 px-3.5 py-2 bg-[#fff6f2] border border-[#fbd5c0] border-l-4 border-l-[#f26522] rounded-[2px] text-[13.5px] font-bold text-[#333333]">
+                    ${escapeHtml(q.partHeader)}
+                  </div>`
+                : ''
+            }
+            ${shouldRenderPassage ? q.passageHtml : ''}
             <div id="question-card-${qIdx}" class="border border-gray-200 rounded-[2px] bg-white mb-5">
               <!-- Thanh header xám nhạt của câu hỏi -->
               <div class="bg-[#f1f3f5] border-b border-gray-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[13px]">
                 <div class="flex flex-wrap items-center gap-3">
                   <span class="font-bold text-[#333333] text-[14.5px]">Câu hỏi ${q.index}</span>
                   <span id="q-status-${qIdx}" class="text-gray-600">
-                    ${userAns ? 'Đã trả lời' : 'Chưa trả lời'}
+                    ${answered ? 'Đã trả lời' : 'Chưa trả lời'}
                   </span>
                   <button type="button" onclick="toggleFlag(${qIdx})"
                     class="inline-flex items-center gap-1 transition-colors ${isFlagged ? 'text-[#f26522] font-semibold' : 'text-gray-600 hover:text-[#f26522]'}">
@@ -1534,50 +1959,7 @@
 
               <!-- Nội dung câu hỏi & phương án -->
               <div class="p-4 sm:p-5">
-                <div class="text-[14.5px] text-gray-800 leading-relaxed whitespace-pre-line mb-4">${escapeHtml(q.text)}</div>
-                ${q.tableHtml || ''}
-
-                <div class="space-y-2.5 mt-3">
-                  ${q.options
-                    .map(opt => {
-                      const isChecked = userAns === opt.key;
-                      const letterLower = opt.key.toLowerCase();
-                      let extraOptClass = 'hover:bg-gray-50 border-transparent';
-                      if (isChecked) {
-                        extraOptClass = 'bg-[#f8fafc] border-gray-200';
-                      }
-                      if (att.mode === 'practice' && isRevealed) {
-                        if (opt.key === q.correct) {
-                          extraOptClass = 'bg-green-50 border-green-300 text-green-900 font-medium';
-                        } else if (isChecked && opt.key !== q.correct) {
-                          extraOptClass = 'bg-red-50 border-red-300 text-red-900';
-                        }
-                      }
-
-                      return `
-                        <label onclick="selectAnswer(${qIdx}, '${opt.key}')"
-                          class="flex items-start gap-3 p-2 rounded-[3px] border cursor-pointer transition-colors ${extraOptClass}">
-                          <input type="radio" name="q_opt_${qIdx}" value="${opt.key}" ${isChecked ? 'checked' : ''}
-                            class="mt-1 w-4 h-4 accent-[#005555] shrink-0 cursor-pointer" />
-                          <div class="text-[14px] leading-snug text-gray-800">
-                            <span class="font-normal mr-1">${letterLower}.</span>
-                            <span>${escapeHtml(opt.text)}</span>
-                          </div>
-                        </label>
-                      `;
-                    })
-                    .join('')}
-                </div>
-
-                ${
-                  userAns
-                    ? `<div class="mt-3">
-                        <button type="button" onclick="clearAnswer(${qIdx})" class="text-[12px] text-gray-500 hover:text-[#f26522] underline">
-                          Xóa lựa chọn của tôi
-                        </button>
-                      </div>`
-                    : ''
-                }
+                ${bodyContentHtml}
 
                 <!-- Chế độ Ôn tập: nút xem đáp án & lời giải ngay -->
                 ${
@@ -1593,9 +1975,15 @@
                             ? `
                               <div class="mt-3 p-3.5 bg-[#f8f9fa] border-l-4 border-[#005555] rounded-[2px] text-[13.5px]">
                                 <div class="font-bold text-[#005555] mb-1">
-                                  Đáp án đúng: ${q.correct ? q.correct : 'Chưa có đáp án'}
+                                  ${
+                                    q.type === 'gapfill' && Array.isArray(q.blanks)
+                                      ? 'Đáp án chuẩn 10 chỗ trống: ' + q.blanks.map((w, i) => `(${i + 1}) ${w}`).join(' | ')
+                                      : q.type === 'essay'
+                                      ? 'Bài viết mẫu tham khảo (ESP 2 – Unit 1):'
+                                      : 'Đáp án đúng: ' + (q.correct ? q.correct : 'Chưa có đáp án')
+                                  }
                                 </div>
-                                <div class="text-gray-700 whitespace-pre-line leading-relaxed">${escapeHtml(q.explanation || 'Chưa có lời giải chi tiết cho câu này.')}</div>
+                                <div class="text-gray-700 whitespace-pre-line leading-relaxed">${escapeHtml(q.sampleAnswer || q.explanation || 'Chưa có lời giải chi tiết cho câu này.')}</div>
                               </div>
                             `
                             : ''
@@ -1610,7 +1998,7 @@
         })
         .join('');
 
-      // Nút Trang trước / Trang sau
+      // Nút Trang trước / Trang sau (hỗ trợ cả từng câu và từng phần trọn vẹn)
       const navButtonsHtml = isSingle
         ? `
           <div class="flex items-center justify-between mt-4 pt-2">
@@ -1639,6 +2027,34 @@
             </div>
           </div>
         `
+        : isSectionLayout && activeSectionObj
+        ? `
+          <div class="flex items-center justify-between mt-5 pt-3 border-t border-gray-200">
+            <div>
+              ${
+                activeSectionIndex > 0
+                  ? `<button type="button" onclick="goToQuestion(${sectionList[activeSectionIndex - 1].startIdx})"
+                      class="px-4 py-2 text-[13.5px] font-medium text-gray-700 bg-[#f1f3f5] hover:bg-gray-200 border border-gray-300 rounded-[3px] transition-colors">
+                      ‹ Phần trước (${escapeHtml(sectionList[activeSectionIndex - 1].title)})
+                    </button>`
+                  : ''
+              }
+            </div>
+            <div>
+              ${
+                activeSectionIndex < sectionList.length - 1
+                  ? `<button type="button" onclick="goToQuestion(${sectionList[activeSectionIndex + 1].startIdx})"
+                      class="px-5 py-2 text-[13.5px] font-semibold text-white bg-[#005555] hover:bg-[#004242] rounded-[3px] transition-colors">
+                      Phần tiếp theo (${escapeHtml(sectionList[activeSectionIndex + 1].title)}) ›
+                    </button>`
+                  : `<button type="button" onclick="confirmSubmitExam()"
+                      class="px-6 py-2 text-[13.5px] font-semibold text-white bg-[#f26522] hover:bg-[#d95314] rounded-[3px] transition-colors">
+                      Kết thúc và nộp bài
+                    </button>`
+              }
+            </div>
+          </div>
+        `
         : `
           <div class="flex justify-end mt-4">
             <button type="button" onclick="confirmSubmitExam()"
@@ -1660,6 +2076,27 @@
             <div class="text-[13px] text-gray-600 mb-4">
               ${att.mode === 'timed' ? `${att.durationMinutes} phút` : 'Chế độ ôn tập (Không giới hạn giờ)'} - ${totalQ} câu hỏi
             </div>
+
+            ${
+              sectionList.length > 1
+                ? `
+                  <div class="mb-4 p-2.5 bg-[#f8f9fa] border border-gray-200 rounded-[3px] flex flex-wrap items-center gap-2">
+                    <span class="text-[12px] font-semibold text-gray-600 mr-1">Trang phần thi:</span>
+                    ${sectionList
+                      .map((sec, sIdx) => {
+                        const isCurSec = activeSectionObj
+                          ? activeSectionIndex === sIdx
+                          : att.questions[att.currentIndex]?.sectionTitle === sec.title;
+                        return `<button type="button" onclick="goToQuestion(${sec.startIdx})"
+                          class="px-3.5 py-1.5 text-[12.5px] rounded-[3px] border transition-colors ${isCurSec ? 'bg-[#f26522] text-white border-[#f26522] font-semibold' : 'bg-white text-[#005555] border-gray-300 hover:bg-gray-100 font-medium'}">
+                          Trang ${sIdx + 1}: ${escapeHtml(sec.title)}
+                        </button>`;
+                      })
+                      .join('')}
+                  </div>
+                `
+                : ''
+            }
 
             ${questionsHtml}
             ${navButtonsHtml}
@@ -1692,11 +2129,15 @@
               <div class="grid grid-cols-7 gap-1.5 mt-3.5">
                 ${att.questions
                   .map((q, idx) => {
-                    const isAnswered = !!att.answers[idx];
-                    const isCurrent = isSingle && att.currentIndex === idx;
+                    const isAnswered = isQuestionAnswered(att, idx);
+                    const isCurrent = isSingle
+                      ? att.currentIndex === idx
+                      : isSectionLayout && activeSectionObj
+                      ? idx >= activeSectionObj.startIdx && idx <= activeSectionObj.endIdx
+                      : false;
                     const isFlagged = !!att.flagged[idx];
                     return `
-                      <button type="button" onclick="goToQuestion(${idx})"
+                      <button type="button" id="qn-btn-${idx}" onclick="goToQuestion(${idx})"
                         class="qn-btn ${isAnswered ? 'answered' : ''} ${isCurrent ? 'current' : ''} ${isFlagged ? 'flagged' : ''}"
                         title="Câu hỏi ${q.index}">
                         <span class="qn-num">${q.index}</span>
@@ -1732,7 +2173,7 @@
               <div class="mt-4 space-y-2 text-[13px]">
                 <div>
                   <button type="button" onclick="toggleExamLayoutMode()" class="text-[#f26522] hover:underline font-medium">
-                    ${isSingle ? 'Hiển thị tất cả câu hỏi' : 'Hiển thị một câu mỗi trang'}
+                    ${isSingle ? 'Hiển thị tất cả câu hỏi' : isSectionLayout ? 'Hiển thị tất cả 3 phần cùng lúc' : 'Hiển thị một câu mỗi trang'}
                   </button>
                 </div>
                 <div>
@@ -1823,15 +2264,23 @@
       state.activeAttempt.currentIndex = idx;
       saveActiveAttempt();
       renderCurrentView();
-      if (state.activeAttempt.layout === 'all') {
-        const el = document.getElementById(`question-card-${idx}`);
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (state.activeAttempt.layout === 'all' || state.activeAttempt.layout === 'section') {
+        setTimeout(() => {
+          const el = document.getElementById(`question-card-${idx}`);
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 30);
       }
     }
 
     function toggleExamLayoutMode() {
       if (!state.activeAttempt) return;
-      state.activeAttempt.layout = state.activeAttempt.layout === 'single' ? 'all' : 'single';
+      if (state.activeAttempt.layout === 'section') {
+        state.activeAttempt.layout = 'all';
+      } else if (state.activeAttempt.layout === 'all' && state.activeAttempt.questions.some(q => !!q.sectionTitle)) {
+        state.activeAttempt.layout = 'section';
+      } else {
+        state.activeAttempt.layout = state.activeAttempt.layout === 'single' ? 'all' : 'single';
+      }
       saveActiveAttempt();
       renderCurrentView();
     }
@@ -1862,7 +2311,7 @@
       }
 
       const totalQ = att.questions.length;
-      const answeredCount = Object.keys(att.answers).length;
+      const answeredCount = att.questions.filter((_, i) => isQuestionAnswered(att, i)).length;
       const unansweredCount = totalQ - answeredCount;
 
       return `
@@ -1883,7 +2332,20 @@
               ${att.questions
                 .map((q, idx) => {
                   const ans = att.answers[idx];
+                  const answered = isQuestionAnswered(att, idx);
                   const isFlagged = !!att.flagged[idx];
+                  let ansLabel = 'Chưa trả lời';
+                  if (answered) {
+                    if (q.type === 'gapfill' && Array.isArray(ans)) {
+                      const filled = ans.filter(v => v && v.trim()).length;
+                      ansLabel = `Đã điền (${filled}/${q.blanks.length} ô)`;
+                    } else if (q.type === 'essay') {
+                      const wc = String(ans).trim().split(/\s+/).length;
+                      ansLabel = `Đã viết (${wc} từ)`;
+                    } else {
+                      ansLabel = `Đã trả lời (${ans})`;
+                    }
+                  }
                   return `
                     <div class="py-3 px-2 sm:px-3 flex items-center justify-between gap-4 hover:bg-gray-50/80 transition-colors">
                       <div class="flex items-center gap-2.5">
@@ -1893,8 +2355,8 @@
                         </button>
                         ${isFlagged ? '<span class="text-[#f26522] text-[12px] font-medium" title="Đã đặt cờ">⚑</span>' : ''}
                       </div>
-                      <div class="text-right text-[13.5px] ${ans ? 'text-gray-800 font-medium' : 'text-gray-500'}">
-                        ${ans ? `Đã trả lời (${ans})` : 'Chưa trả lời'}
+                      <div class="text-right text-[13.5px] ${answered ? 'text-gray-800 font-medium' : 'text-gray-500'}">
+                        ${ansLabel}
                       </div>
                     </div>
                   `;
@@ -1940,7 +2402,7 @@
               <div class="grid grid-cols-7 gap-1.5 mt-3.5">
                 ${att.questions
                   .map((q, idx) => {
-                    const isAnswered = !!att.answers[idx];
+                    const isAnswered = isQuestionAnswered(att, idx);
                     const isFlagged = !!att.flagged[idx];
                     return `
                       <button type="button" onclick="returnToQuestionFromSummary(${idx})"
@@ -1983,7 +2445,7 @@
     function openFinalSubmitModal() {
       if (!state.activeAttempt) return;
       const totalQ = state.activeAttempt.questions.length;
-      const answeredCount = Object.keys(state.activeAttempt.answers).length;
+      const answeredCount = state.activeAttempt.questions.filter((_, i) => isQuestionAnswered(state.activeAttempt, i)).length;
       const unansweredCount = totalQ - answeredCount;
 
       openModal({
@@ -2013,6 +2475,7 @@
 
     function submitExamNow() {
       stopTimer();
+      stopAllAudioPlayback();
       const att = state.activeAttempt;
       if (!att) return;
 
@@ -2020,7 +2483,15 @@
       let correctCount = 0;
 
       att.questions.forEach((q, idx) => {
-        if (q.correct) {
+        if (q.type === 'gapfill' && Array.isArray(q.blanks)) {
+          const userBlanks = Array.isArray(att.answers[idx]) ? att.answers[idx] : [];
+          q.blanks.forEach((targetWord, bIdx) => {
+            gradableCount++;
+            if ((userBlanks[bIdx] || '').trim().toLowerCase() === targetWord.toLowerCase()) {
+              correctCount++;
+            }
+          });
+        } else if (q.correct) {
           gradableCount++;
           if (att.answers[idx] === q.correct) {
             correctCount++;
@@ -2062,6 +2533,10 @@
       const totalQ = rec.questions.length;
       const filteredQuestions = rec.questions.filter((q, idx) => {
         if (state.reviewFilter === 'wrong') {
+          if (q.type === 'gapfill' && Array.isArray(q.blanks)) {
+            const uArr = Array.isArray(rec.answers[idx]) ? rec.answers[idx] : [];
+            return q.blanks.some((w, bi) => (uArr[bi] || '').trim().toLowerCase() !== w.toLowerCase());
+          }
           return q.correct && rec.answers[idx] !== q.correct;
         }
         if (state.reviewFilter === 'flagged') {
@@ -2140,19 +2615,87 @@
                     .map(q => {
                       const qIdx = q.index - 1;
                       const userAns = rec.answers[qIdx];
-                      const isCorrect = q.correct && userAns === q.correct;
-                      const statusLabel = !q.correct
-                        ? 'Chưa có đáp án chuẩn'
-                        : isCorrect
-                        ? 'Đúng'
-                        : userAns
-                        ? 'Sai'
-                        : 'Chưa trả lời';
-                      const statusColor = !q.correct
-                        ? 'text-gray-500'
-                        : isCorrect
-                        ? 'text-green-700 font-semibold'
-                        : 'text-red-600 font-semibold';
+                      let isCorrect = false;
+                      let statusLabel = 'Chưa có đáp án chuẩn';
+                      let statusColor = 'text-gray-500';
+
+                      if (q.type === 'gapfill' && Array.isArray(q.blanks)) {
+                        const uArr = Array.isArray(userAns) ? userAns : [];
+                        const rightBlanks = q.blanks.filter((w, bi) => (uArr[bi] || '').trim().toLowerCase() === w.toLowerCase()).length;
+                        isCorrect = rightBlanks === q.blanks.length;
+                        statusLabel = `Đúng ${rightBlanks}/${q.blanks.length} ô trống`;
+                        statusColor = isCorrect ? 'text-green-700 font-semibold' : 'text-[#f26522] font-semibold';
+                      } else if (q.type === 'essay') {
+                        statusLabel = 'Bài viết tự luận (Đối chiếu bài mẫu bên dưới)';
+                        statusColor = 'text-[#005555] font-semibold';
+                      } else if (q.correct) {
+                        isCorrect = userAns === q.correct;
+                        statusLabel = isCorrect ? 'Đúng' : userAns ? 'Sai' : 'Chưa trả lời';
+                        statusColor = isCorrect ? 'text-green-700 font-semibold' : 'text-red-600 font-semibold';
+                      }
+
+                      let reviewBodyHtml = '';
+                      if (q.type === 'gapfill' && Array.isArray(q.blanks)) {
+                        const uArr = Array.isArray(userAns) ? userAns : [];
+                        reviewBodyHtml = `
+                          <div class="bg-[#f8fafc] border border-gray-200 rounded-[3px] p-4 text-[14px] text-gray-800 leading-[2.1] mb-3">
+                            ${q.text.replace(/\((\d+)\)\s*_{3,}/g, (_, numStr) => {
+                              const bIdx = parseInt(numStr, 10) - 1;
+                              const uWord = (uArr[bIdx] || '').trim();
+                              const cWord = q.blanks[bIdx] || '';
+                              const ok = uWord.toLowerCase() === cWord.toLowerCase();
+                              return `<span class="inline-flex items-center gap-1 px-2 py-0.5 mx-0.5 rounded border ${ok ? 'bg-green-50 border-green-400 text-green-900' : 'bg-red-50 border-red-400 text-red-900'}">
+                                <strong>(${numStr})</strong>
+                                <span>${escapeHtml(uWord || 'trống')}</span>
+                                ${!ok ? `<span class="text-green-700 font-bold">→ ${escapeHtml(cWord)}</span>` : '<span>✓</span>'}
+                              </span>`;
+                            })}
+                          </div>
+                        `;
+                      } else if (q.type === 'essay') {
+                        const essayVal = typeof userAns === 'string' && userAns.trim() ? userAns : '(Bạn chưa nhập nội dung bài viết)';
+                        reviewBodyHtml = `
+                          <div class="text-[14.5px] text-gray-800 leading-relaxed whitespace-pre-line mb-3">${escapeHtml(q.text)}</div>
+                          <div class="p-3.5 bg-gray-50 border border-gray-200 rounded-[3px] mb-3">
+                            <div class="text-[12.5px] font-bold text-gray-700 mb-1">Bài làm của bạn:</div>
+                            <div class="text-[13.5px] text-gray-800 whitespace-pre-line leading-relaxed">${escapeHtml(essayVal)}</div>
+                          </div>
+                        `;
+                      } else {
+                        reviewBodyHtml = `
+                          <div class="text-[14.5px] text-gray-800 leading-relaxed whitespace-pre-line mb-4">${escapeHtml(q.text)}</div>
+                          ${q.tableHtml || ''}
+                          <div class="space-y-2 mt-3">
+                            ${q.options
+                              .map(opt => {
+                                const isUserChoice = userAns === opt.key;
+                                const isRightChoice = q.correct === opt.key;
+                                let rowStyle = 'border-gray-200 bg-white text-gray-700';
+                                let badge = '';
+
+                                if (isRightChoice) {
+                                  rowStyle = 'border-green-400 bg-green-50 text-green-900 font-medium';
+                                  badge = '<span class="ml-auto text-[12px] font-semibold text-green-700">✓ Đáp án đúng</span>';
+                                } else if (isUserChoice && !isRightChoice) {
+                                  rowStyle = 'border-red-400 bg-red-50 text-red-900';
+                                  badge = '<span class="ml-auto text-[12px] font-semibold text-red-600">✕ Bạn chọn</span>';
+                                }
+
+                                return `
+                                  <div class="flex items-center gap-3 p-2.5 rounded-[3px] border ${rowStyle} text-[14px]">
+                                    <input type="radio" disabled ${isUserChoice ? 'checked' : ''} class="w-4 h-4 accent-[#005555]" />
+                                    <div>
+                                      <span class="mr-1">${opt.key.toLowerCase()}.</span>
+                                      <span>${escapeHtml(opt.text)}</span>
+                                    </div>
+                                    ${badge}
+                                  </div>
+                                `;
+                              })
+                              .join('')}
+                          </div>
+                        `;
+                      }
 
                       return `
                         <div id="review-card-${qIdx}" class="border border-gray-200 rounded-[2px] bg-white mb-5">
@@ -2166,43 +2709,14 @@
                           </div>
 
                           <div class="p-4 sm:p-5">
-                            <div class="text-[14.5px] text-gray-800 leading-relaxed whitespace-pre-line mb-4">${escapeHtml(q.text)}</div>
-                            ${q.tableHtml || ''}
-
-                            <div class="space-y-2 mt-3">
-                              ${q.options
-                                .map(opt => {
-                                  const isUserChoice = userAns === opt.key;
-                                  const isRightChoice = q.correct === opt.key;
-                                  let rowStyle = 'border-gray-200 bg-white text-gray-700';
-                                  let badge = '';
-
-                                  if (isRightChoice) {
-                                    rowStyle = 'border-green-400 bg-green-50 text-green-900 font-medium';
-                                    badge = '<span class="ml-auto text-[12px] font-semibold text-green-700">✓ Đáp án đúng</span>';
-                                  } else if (isUserChoice && !isRightChoice) {
-                                    rowStyle = 'border-red-400 bg-red-50 text-red-900';
-                                    badge = '<span class="ml-auto text-[12px] font-semibold text-red-600">✕ Bạn chọn</span>';
-                                  }
-
-                                  return `
-                                    <div class="flex items-center gap-3 p-2.5 rounded-[3px] border ${rowStyle} text-[14px]">
-                                      <input type="radio" disabled ${isUserChoice ? 'checked' : ''} class="w-4 h-4 accent-[#005555]" />
-                                      <div>
-                                        <span class="mr-1">${opt.key.toLowerCase()}.</span>
-                                        <span>${escapeHtml(opt.text)}</span>
-                                      </div>
-                                      ${badge}
-                                    </div>
-                                  `;
-                                })
-                                .join('')}
-                            </div>
+                            ${q.audioId ? renderAudioPlayerWidget(q.audioId) : ''}
+                            ${q.passageHtml || ''}
+                            ${reviewBodyHtml}
 
                             <!-- Khung Hướng dẫn giải chi tiết -->
                             <div class="mt-4 p-3.5 bg-[#fff8f4] border-l-4 border-[#f26522] rounded-[2px] text-[13.5px]">
-                              <div class="font-bold text-[#333333] mb-1">Hướng dẫn giải chi tiết:</div>
-                              <div class="text-gray-700 whitespace-pre-line leading-relaxed">${escapeHtml(q.explanation || 'Chưa có lời giải chi tiết cho câu hỏi này.')}</div>
+                              <div class="font-bold text-[#333333] mb-1">${q.type === 'essay' ? 'Bài viết mẫu & Tiêu chí chấm điểm (20 điểm):' : 'Hướng dẫn giải chi tiết:'}</div>
+                              <div class="text-gray-700 whitespace-pre-line leading-relaxed">${escapeHtml(q.sampleAnswer || q.explanation || 'Chưa có lời giải chi tiết cho câu hỏi này.')}</div>
                             </div>
                           </div>
                         </div>
@@ -2229,7 +2743,13 @@
                   .map((q, idx) => {
                     const userAns = rec.answers[idx];
                     let cls = 'review-unanswered';
-                    if (q.correct) {
+                    if (q.type === 'gapfill' && Array.isArray(q.blanks)) {
+                      const uArr = Array.isArray(userAns) ? userAns : [];
+                      const rightBlanks = q.blanks.filter((w, bi) => (uArr[bi] || '').trim().toLowerCase() === w.toLowerCase()).length;
+                      cls = rightBlanks === q.blanks.length ? 'review-correct' : rightBlanks > 0 ? 'review-wrong' : 'review-unanswered';
+                    } else if (q.type === 'essay') {
+                      cls = isQuestionAnswered(rec, idx) ? 'review-correct' : 'review-unanswered';
+                    } else if (q.correct) {
                       cls = userAns === q.correct ? 'review-correct' : 'review-wrong';
                     }
                     const isFlagged = !!rec.flagged[idx];
@@ -2800,11 +3320,11 @@
             const endPos = i < validOpts.length - 1 ? validOpts[i + 1].start : rest.length;
             return {
               key: opt.letter,
-              text: rest.slice(opt.contentStart, endPos).replace(/\s+/g, ' ').trim()
+              text: rest.slice(opt.contentStart, endPos).trim()
             };
           });
 
-          // Kiểm tra xem trong đáp án có đánh dấu * (ví dụ *A.) không
+          // Kiểm tra dấu * đánh dấu đáp án đúng trực tiếp nếu người dùng nhập *A.
           let correct = answerMap[qNum] || '';
           options.forEach(o => {
             if (o.text.startsWith('*')) {
@@ -16004,62 +16524,63 @@ C) tóm tắt các chính sách kế toán quan trọng.
 D) các khoản nợ tiềm tàng và cam kết hợp đồng.
 Trả lời: B
 
-10) AG Inc. có giao dịch bán chịu trị giá €10.000 với điều khoản 2/10, n/30. Nếu công ty sử dụng phương pháp thuần (Net method) thì tại ngày bán sẽ ghi Nợ tài khoản nào và số tiền bao nhiêu?
+10) AG Inc. có giao dịch bán chịu trị giá €10.000 với điều khoản thanh toán: 2/10, n/30. Nếu công ty sử dụng phương pháp thuần (net method) thì tại ngày bán sẽ ghi Nợ tài khoản Phải thu khách hàng bao nhiêu?
 A) Ghi Nợ Phải thu khách hàng €10.000 và Chiết khấu bán hàng €200
 B) Ghi Nợ Phải thu khách hàng €10.000
 C) Ghi Nợ Phải thu khách hàng €9.800
 D) Ghi Nợ Phải thu khách hàng €9.800 và Chiết khấu bán hàng €200
 Trả lời: C
-Giải thích: Theo phương pháp thuần, doanh thu và phải thu ghi nhận ngay theo giá đã trừ chiết khấu thanh toán: €10.000 × (1 - 0,02) = €9.800.
+Giải thích: Theo phương pháp thuần, doanh thu và phải thu ghi nhận ban đầu theo giá đã trừ chiết khấu thanh toán: €10.000 × (1 - 0,02) = €9.800.
 
-11) Công ty AG Inc. thực hiện bán hàng chịu trị giá €10.000 với điều khoản thanh toán 1/15, n/30. Nếu công ty sử dụng phương pháp giá trị thuần để ghi nhận doanh thu bán hàng chịu, thì doanh thu bán hàng cần được ghi nhận là bao nhiêu?
-A) €9.800
-B) €9.900
-C) €10.000
-D) €10.100
+11) Công ty AG Inc. thực hiện bán hàng trị giá 10.000 € chịu với điều khoản thanh toán: 1/15, n/30. Nếu công ty sử dụng phương pháp giá trị thuần để ghi nhận doanh thu bán hàng chịu, thì doanh thu bán hàng cần được ghi nhận là bao nhiêu?
+A) 9.800 €
+B) 9.900 €
+C) 10.000 €
+D) 10.100 €
 Trả lời: B
-Giải thích: €10.000 × (1 - 0,01) = €9.900.
+Giải thích: Doanh thu thuần ghi nhận ban đầu = 10.000 × (1 - 0,01) = 9.900 €.
 
-12) AG Inc. có giao dịch bán chịu trị giá €10.000 với điều khoản 2/10, n/30. Nếu công ty sử dụng phương pháp tổng (Gross method) thì tại ngày bán sẽ ghi Nợ tài khoản nào?
+12) AG Inc. có giao dịch bán chịu trị giá €10.000 với điều khoản sau: 2/10, n/30. Nếu công ty sử dụng phương pháp tổng (gross method) thì tại ngày bán sẽ ghi Nợ bao nhiêu?
 A) Ghi Nợ Phải thu khách hàng €10.000 và Chiết khấu bán hàng €200
 B) Ghi Nợ Phải thu khách hàng €10.000
 C) Ghi Nợ Phải thu khách hàng €9.800
 D) Ghi Nợ Phải thu khách hàng €9.800 và Chiết khấu bán hàng €200
 Trả lời: B
-Giải thích: Phương pháp tổng ghi nhận ban đầu theo 100% giá hóa đơn: Nợ Phải thu khách hàng €10.000 / Có Doanh thu bán hàng €10.000.
+Giải thích: Theo phương pháp tổng, tại ngày bán ghi nhận đủ giá hóa đơn €10.000 vào bên Nợ Phải thu khách hàng và bên Có Doanh thu bán hàng.
 
 13) Các loại ý kiến kiểm toán có thể gặp trong Báo cáo kiểm toán độc lập bao gồm:
 A) Tuân thủ, Tuân thủ một phần, Không tuân thủ.
-B) Chấp nhận toàn phần, Loại trừ một phần, Loại trừ toàn bộ.
+B) Chấp nhận toàn phần, Loại trừ một phần, Loại trừ toàn bộ, Không ý kiến.
 C) Chấp nhận toàn phần, Chấp nhận một phần, Không chấp nhận.
-D) Chấp nhận toàn phần (Unmodified), Ngoại trừ (Qualified), Trái ngược (Adverse), Từ chối đưa ra ý kiến (Disclaimer).
+D) Chấp nhận toàn phần, Ngoại trừ, Trái ngược, Từ chối đưa ra ý kiến.
 Trả lời: D
+Giải thích: 4 loại ý kiến kiểm toán chuẩn theo ISA gồm: Chấp nhận toàn phần (Unmodified), Ngoại trừ (Qualified), Trái ngược (Adverse) và Từ chối đưa ra ý kiến (Disclaimer).
 
-14) Dicer sử dụng phương pháp bán lẻ thông thường (Conventional retail method) để ước tính hàng tồn kho cuối kỳ theo giá gốc: Tồn đầu kỳ giá gốc £130.000 (giá bán lẻ £198.000); Mua trong năm giá gốc £685.000 (giá bán lẻ £1.100.000); Chi phí vận chuyển mua £43.000; Doanh thu £1.050.000; Tăng giá thuần (net markups) £24.000; Giảm giá thuần (net markdowns) £36.000. Giá trị tồn kho cuối kỳ theo giá gốc là bao nhiêu?
+14) Dicer sử dụng phương pháp bán lẻ thông thường (Conventional retail method) để xác định hàng tồn kho cuối kỳ theo giá gốc. Giả sử hàng tồn kho đầu kỳ theo giá gốc (bán lẻ) là £130.000 (£198.000), hàng mua trong năm theo giá gốc (bán lẻ) là £685.000 (£1.100.000), chi phí vận chuyển hàng mua là £43.000, doanh thu trong năm là £1.050.000, tăng giá thuần (net markups) là £24.000 và giảm giá thuần (net markdowns) là £36.000. Giá trị tồn kho cuối kỳ theo giá gốc là bao nhiêu?
 A) £236.000
 B) £153.164
-C) £157.412
-D) £148.500
+C) £149.200
+D) £157.412
 Trả lời: B
-Giải thích: Tồn cuối kỳ theo giá bán lẻ = 198.000 + 1.100.000 + 24.000 - 1.050.000 - 36.000 = £236.000. Tỷ lệ giá gốc/giá bán lẻ (bỏ qua markdowns) = (130.000 + 685.000 + 43.000) / (198.000 + 1.100.000 + 24.000) = 858.000 / 1.322.000 = 64,90%. Giá gốc tồn cuối kỳ = 236.000 × 64,90% = £153.164.
+Giải thích: Tồn cuối kỳ theo giá bán lẻ = 198.000 + 1.100.000 + 24.000 - 1.050.000 - 36.000 = £236.000. Tỷ lệ giá gốc trên giá bán lẻ (bỏ qua markdowns) = (130.000 + 685.000 + 43.000) / (198.000 + 1.100.000 + 24.000) = 858.000 / 1.322.000 = 64,9%. Giá trị tồn cuối kỳ theo giá gốc = 236.000 × 64,9% = £153.164.
 
 15) Một hợp đồng giữa công ty Boeing và Delta, trong đó Boeing cung cấp máy bay cho Delta:
 A) là thỏa thuận chỉ tạo nên quyền và nghĩa vụ cho công ty Boeing.
 B) không thể tạo nên nhiều nghĩa vụ thực hiện trong hợp đồng này.
-C) được xem là hoàn toàn không thực hiện được cho đến khi Boeing nhận đủ tiền.
-D) là thỏa thuận tạo nên các quyền và nghĩa vụ có hiệu lực pháp lý ràng buộc giữa hai bên tham gia hợp đồng.
+C) được xem là hoàn toàn không thực hiện được cho đến khi Boeing nhận được khoản thanh toán từ Delta.
+D) là thỏa thuận tạo nên quyền và nghĩa vụ có hiệu lực thi hành của hai bên tham gia hợp đồng.
 Trả lời: D
 
-16) Trong quá khứ, nhiều quốc gia phải dựa trên tổ chức lập quy của riêng họ. Những chuẩn mực được ban hành bởi các tổ chức lập quy khác nhau trên thế giới bao gồm:
-A) Chuẩn mực định hướng về thuế (Tax-oriented standards)
-B) Chuẩn mực dựa trên doanh nghiệp (Business-based standards)
-C) Chuẩn mực dựa trên nguyên tắc (Principles-based standards)
-D) Tất cả đều đúng
+16) Trong quá khứ, nhiều quốc gia phải dựa trên tổ chức lập quy của riêng họ. Những chuẩn mực được ban hành bởi các tổ chức lập quy khác nhau trên thế giới này bao gồm:
+A) Chuẩn mực định hướng về thuế (Tax-oriented standards).
+B) Chuẩn mực dựa trên doanh nghiệp (Business-based standards).
+C) Chuẩn mực dựa trên nguyên tắc (Principles-based standards).
+D) Tất cả đều đúng.
 Trả lời: D
 
-17) Các bước cần thực hiện để đảm bảo tính logic cho việc phân tích báo cáo tài chính là:
+17) Các bước cần thực hiện để đảm bảo logic cho việc phân tích báo cáo tài chính là:
 A) Phân tích so sánh, phân tích theo tỷ lệ phần trăm, phân tích tỷ số.
-B) Xác định vấn đề cần tìm câu trả lời -> Xác định các tỷ số và phép so sánh phù hợp -> Kết nối vấn đề và kết quả phân tích để đưa ra kết luận.
+B) Xác định vấn đề nào cần tìm câu trả lời, xác định các tỷ số và những phép so sánh nào có thể giải quyết các vấn đề, kết nối vấn đề và cách giải quyết để tìm ra hướng đi cho việc phân tích.
 C) Phân tích theo tỷ lệ phần trăm, phân tích so sánh, phân tích tỷ số.
 D) Phân tích tỷ số, phân tích so sánh, phân tích theo tỷ lệ phần trăm.
 Trả lời: B
@@ -16072,130 +16593,849 @@ D) Thặng dư trái phiếu phải trả
 Trả lời: B
 
 19) Theo IFRS 15, Doanh thu từ hợp đồng với khách hàng:
-A) được ghi nhận khi khách hàng mới chỉ ký hợp đồng.
-B) không thể ghi nhận cho đến khi tồn tại một hợp đồng thỏa mãn các điều kiện của chuẩn mực.
-C) có thể ghi nhận ngay cả khi chưa xác định được giá giao dịch và điều khoản thanh toán.
-D) được ghi nhận toàn bộ ngay cả khi nghĩa vụ thực hiện chưa chuyển giao.
+A) được ghi nhận khi khách hàng có được quyền nhận được khoản thanh toán.
+B) không thể ghi nhận cho đến khi xuất hiện hợp đồng thỏa mãn các tiêu chuẩn ghi nhận.
+C) có thể được ghi nhận ngay cả khi hợp đồng chưa được hai bên phê duyệt.
+D) luôn được ghi nhận toàn bộ tại ngày ký kết hợp đồng.
 Trả lời: B
 
-20) Boxer Inc. sử dụng phương pháp bán lẻ thông thường để ước tính hàng tồn kho cuối kỳ theo giá gốc: Tồn đầu kỳ giá gốc €65.500 (giá bán lẻ €99.000); Mua trong năm giá gốc €568.000 (giá bán lẻ €865.600); Chi phí vận chuyển mua €26.500; Doanh thu €811.000; Tăng giá thuần (net markups) €69.000. Giá trị tồn kho cuối kỳ theo giá gốc là bao nhiêu?
+20) Boxer Inc. sử dụng phương pháp bán lẻ thông thường để xác định hàng tồn kho cuối kỳ theo giá gốc. Hàng tồn kho đầu kỳ theo giá gốc (bán lẻ) là €65.500 (€99.000), hàng mua trong năm theo giá gốc (bán lẻ) là €568.000 (€865.600), chi phí vận chuyển hàng mua là €26.500, doanh thu trong năm là €811.000 và tăng giá thuần (net markups) là €69.000. Giá trị tồn kho cuối kỳ theo giá gốc là bao nhiêu?
 A) €142.241
 B) €174.366
 C) €222.600
 D) €152.308
 Trả lời: A
-Giải thích: Tồn cuối theo giá bán lẻ = 99.000 + 865.600 + 69.000 - 811.000 = €222.600. Tỷ lệ giá gốc/bán lẻ = (65.500 + 568.000 + 26.500) / (99.000 + 865.600 + 69.000) = 660.000 / 1.033.600 = 63,8545%. Giá gốc tồn cuối = 222.600 × 63,8545% = €142.140 ≈ €142.241 (theo làm tròn 63,9%).
+Giải thích: Tồn cuối kỳ theo giá bán lẻ = 99.000 + 865.600 + 69.000 - 811.000 = €222.600. Tỷ lệ giá gốc/giá bán lẻ = (65.500 + 568.000 + 26.500) / (99.000 + 865.600 + 69.000) = 660.000 / 1.033.600 = 63,854% (≈ 63,9%). Giá trị tồn cuối theo giá gốc = 222.600 × 63,9% = €142.241.
 
-21) Công ty Boxer Inc. báo cáo hàng tồn kho đầu năm là €360.000 và cuối năm là €411.000. Doanh thu thuần là €2.214.600 và giá vốn hàng bán là €1.879.400. Vòng quay hàng tồn kho trong năm là bao nhiêu?
-A) 5,74 lần
-B) 4,57 lần
-C) 5,39 lần
-D) 4,88 lần
+21) Công ty Boxer Inc. báo cáo hàng tồn kho đầu năm hiện tại là 360.000 và cuối năm hiện tại là 411.000. Nếu doanh thu thuần trong năm hiện tại là 2.214.600 và giá vốn hàng bán tương ứng là 1.879.400, thì vòng quay hàng tồn kho trong năm hiện tại là bao nhiêu?
+A) 5,74
+B) 4,57
+C) 5,39
+D) 4,88
 Trả lời: D
-Giải thích: Hàng tồn kho bình quân = (360.000 + 411.000) / 2 = €385.500. Vòng quay HTK = 1.879.400 / 385.500 = 4,88 lần.
+Giải thích: Vòng quay hàng tồn kho = 1.879.400 / [(360.000 + 411.000) / 2] = 1.879.400 / 385.500 = 4,88 lần.
 
-22) Việc trình bày và thuyết minh các khoản nợ dài hạn trên báo cáo tài chính phải công bố:
-A) ngày đáo hạn của khoản nợ.
-B) lãi suất danh nghĩa và lãi suất thực tế.
-C) bản chất của nghĩa vụ và tài sản đảm bảo (nếu có).
+22) Việc trình bày các khoản nợ dài hạn trong báo cáo tình hình tài chính (hoặc thuyết minh) phải công bố:
+A) ngày đáo hạn.
+B) lãi suất.
+C) bản chất của nghĩa vụ nợ.
 D) Tất cả những lựa chọn này đều đúng.
 Trả lời: D
 
-23) Các Báo cáo tài chính chủ yếu theo IAS 1 bao gồm những báo cáo nào?
-A) Báo cáo thu nhập và thu nhập toàn diện
+23) Các BCTC chủ yếu trong một bộ BCTC đầy đủ bao gồm những báo cáo nào?
+A) Báo cáo thu nhập toàn diện
 B) Báo cáo thay đổi vốn chủ sở hữu
 C) Báo cáo tình hình tài chính và Báo cáo lưu chuyển tiền tệ
-D) Tất cả các báo cáo trên đều đúng
+D) Tất cả đều đúng
 Trả lời: D
 
-24) Công ty Risers Inc. báo cáo tổng tài sản là £1.200.000 và lợi nhuận ròng là £135.000 cho năm tài chính hiện tại. Sau đó phát hiện hàng tồn kho đầu năm đã bị ghi nhận cao hơn thực tế £10.000 (chưa điều chỉnh). Số liệu đúng sau điều chỉnh của tổng tài sản cuối năm và lợi nhuận ròng năm nay lần lượt là bao nhiêu?
-A) £1.200.000 và £135.000
-B) £1.200.000 và £145.000
-C) £1.190.000 và £125.000
-D) £1.210.000 và £145.000
+24) Công ty Risers Inc. báo cáo tổng tài sản là 1.200.000 và lợi nhuận ròng là 135.000 cho năm tài chính hiện tại. Risers xác định rằng hàng tồn kho đã bị ghi nhận quá cao 10.000 vào đầu năm (sai sót từ cuối năm trước chưa điều chỉnh). Số tiền đã được điều chỉnh cho tổng tài sản cuối năm nay và lợi nhuận ròng trong năm nay lần lượt là bao nhiêu?
+A) 1.200.000 và 135.000
+B) 1.200.000 và 145.000
+C) 1.190.000 và 125.000
+D) 1.210.000 và 145.000
 Trả lời: B
-Giải thích: Tồn kho đầu năm bị ghi cao làm giá vốn năm nay bị ghi cao £10.000 => Lợi nhuận ròng năm nay bị khai thấp £10.000 nên điều chỉnh tăng lên 135.000 + 10.000 = £145.000. Tồn kho cuối năm không sai nên tổng tài sản cuối năm vẫn giữ nguyên £1.200.000.
+Giải thích: Hàng tồn kho đầu năm nay bị khai cao 10.000 làm giá vốn hàng bán năm nay bị khai cao 10.000 và lợi nhuận ròng năm nay bị khai thấp 10.000 => Lợi nhuận ròng đúng năm nay = 135.000 + 10.000 = 145.000; còn tồn kho cuối năm nay không bị sai nên tổng tài sản cuối năm nay vẫn là 1.200.000.
 
-25) Công ty Chess Top sử dụng hệ thống kiểm kê định kỳ: Tồn đầu kỳ 200 chiếc giá €65; Mua lần 1: 300 chiếc giá €68; Mua lần 2: 150 chiếc giá €70. Trong tháng bán 500 chiếc. Sử dụng phương pháp bình quân gia quyền cuối kỳ, giá trị hàng tồn kho cuối kỳ là bao nhiêu?
-A) €10.500
-B) €33.770
-C) €33.400
-D) €10.131
+25) Công ty Chess Top sử dụng hệ thống kiểm kê định kỳ. Trong tháng hiện tại, hàng tồn kho đầu kỳ gồm 200 chiếc giá 65. Trong tháng mua hai lần: 300 chiếc giá 68 và 150 chiếc giá 70. Chess Top đã bán 500 chiếc trong tháng. Sử dụng phương pháp giá bình quân gia quyền cuối kỳ, giá trị hàng tồn kho cuối kỳ là bao nhiêu?
+A) 10.500
+B) 33.770
+C) 33.400
+D) 10.131
 Trả lời: D
-Giải thích: Tổng giá trị sẵn có = 200×65 + 300×68 + 150×70 = 13.000 + 20.400 + 10.500 = €43.900 cho 650 chiếc. Đơn giá bình quân = 43.900 / 650 = €67,5385. Tồn cuối kỳ 150 chiếc × 67,5385 = €10.131.
+Giải thích: Đơn giá bình quân = (200×65 + 300×68 + 150×70) / (200 + 300 + 150) = 43.900 / 650 = 67,5385. Tồn cuối kỳ = 150 × 67,5385 = 10.131.
 
-26) Vẫn với dữ kiện của Công ty Chess Top ở câu trên (Tồn đầu 200 chiếc giá €65; Mua 300 chiếc giá €68; Mua 150 chiếc giá €70; Bán 500 chiếc). Sử dụng phương pháp FIFO, giá vốn hàng bán trong tháng là bao nhiêu?
-A) €33.770
-B) €32.500
-C) €34.150
-D) €33.400
+26) Với dữ liệu của Chess Top ở câu trên (đầu kỳ 200 chiếc giá 65; mua 300 chiếc giá 68 và 150 chiếc giá 70; bán 500 chiếc). Sử dụng phương pháp FIFO, giá vốn hàng bán trong tháng là bao nhiêu?
+A) 33.770
+B) 32.500
+C) 34.150
+D) 33.400
 Trả lời: D
-Giải thích: Giá vốn 500 chiếc bán theo FIFO = 200 × €65 + 300 × €68 = 13.000 + 20.400 = €33.400.
+Giải thích: Giá vốn FIFO (500 chiếc xuất trước) = 200 × 65 + 300 × 68 = 13.000 + 20.400 = 33.400.
 
-27) Công ty Barker Pet Supply sử dụng phương pháp bán lẻ thông thường: Tồn đầu kỳ giá gốc €265.600 (bán lẻ €326.900); Mua trong năm giá gốc €1.068.600 (bán lẻ €1.386.100); Chi phí vận chuyển mua €63.900; Doanh thu €1.302.000; Tăng giá thuần €2.000; Giảm giá thuần €96.300. Giá trị hàng tồn kho cuối kỳ theo giá gốc là bao nhiêu?
-A) €316.700
-B) €258.111
-C) €411.000
-D) €246.667
+27) Công ty Barker Pet Supply sử dụng phương pháp bán lẻ thông thường để xác định hàng tồn kho cuối kỳ theo giá gốc. Hàng tồn kho đầu kỳ theo giá gốc (bán lẻ) là 265.600 (326.900), hàng mua trong năm theo giá gốc (bán lẻ) là 1.068.600 (1.386.100), chi phí vận chuyển hàng nhập về là 63.900, doanh thu trong năm là 1.302.000, tăng giá thuần (net markups) là 2.000 và giảm giá thuần (net markdowns) là 96.300. Giá trị hàng tồn kho cuối kỳ theo giá gốc là bao nhiêu?
+A) 316.700
+B) 258.111
+C) 411.000
+D) 246.667
 Trả lời: B
-Giải thích: Tồn cuối theo giá bán lẻ = 326.900 + 1.386.100 + 2.000 - 1.302.000 - 96.300 = €316.700. Tỷ lệ giá gốc/bán lẻ = (265.600 + 1.068.600 + 63.900) / (326.900 + 1.386.100 + 2.000) = 1.398.100 / 1.715.000 = 81,52%. Giá gốc tồn cuối = 316.700 × 81,52% = €258.111.
+Giải thích: Tồn cuối kỳ theo giá bán lẻ = 326.900 + 1.386.100 + 2.000 - 1.302.000 - 96.300 = 316.700. Tỷ lệ giá gốc/giá bán lẻ = (265.600 + 1.068.600 + 63.900) / (326.900 + 1.386.100 + 2.000) = 1.398.100 / 1.715.000 = 81,52%. Giá trị tồn cuối theo giá gốc = 316.700 × 81,52% = 258.111.
 
-28) Phương trình nào sau đây thể hiện định nghĩa tổng quát của "Thu nhập ròng / Lợi nhuận thuần" (Net income)?
-A) Thu nhập thuần = Doanh thu bán hàng - Giá vốn hàng bán
-B) Thu nhập thuần = (Doanh thu + Lãi) - (Chi phí + Lỗ)
-C) Thu nhập thuần = Doanh thu + Lãi
-D) Thu nhập thuần = Lãi - Lỗ
+28) Phương trình nào sau đây thể hiện định nghĩa đầy đủ của "thu nhập ròng / lợi nhuận thuần" trong kỳ?
+A) Thu nhập = Doanh thu - Chi phí
+B) Lợi nhuận thuần = (Doanh thu + Lãi) - (Chi phí + Lỗ)
+C) Thu nhập = Doanh thu + Lãi
+D) Thu nhập = Lãi - Lỗ
 Trả lời: B
 
 29) Mục tiêu của báo cáo tài chính trong Khung khái niệm của Hội đồng Chuẩn mực Kế toán Quốc tế (IASB):
-A) là nền tảng (cấp độ thứ nhất - "Tại sao") của toàn bộ Khung khái niệm.
-B) nằm ở cấp độ thứ hai của Khung khái niệm.
+A) là nền tảng cơ bản (cấp độ 1) của Khung khái niệm.
+B) bao gồm các đặc điểm định tính làm cho thông tin kế toán trở nên hữu ích.
 C) nằm ở cấp độ thứ ba của Khung khái niệm.
-D) chỉ áp dụng cho các doanh nghiệp nhà nước.
+D) thay thế hoàn toàn các chuẩn mực IFRS cụ thể.
 Trả lời: A
 
 30) Trong việc lập báo cáo lưu chuyển tiền tệ theo phương pháp gián tiếp, lưu chuyển tiền tệ từ hoạt động kinh doanh:
-A) luôn bằng đúng thu nhập kế toán dồn tích.
-B) được tính bằng hiệu số giữa doanh thu bán chịu và chi phí khấu hao.
-C) được xác định bằng cách điều chỉnh thu nhập ròng (lợi nhuận thuần) cho các khoản mục không bằng tiền mặt, lãi/lỗ đầu tư và biến động vốn lưu động.
-D) bỏ qua toàn bộ thay đổi của các khoản phải thu và hàng tồn kho.
+A) luôn bằng thu nhập kế toán dồn tích.
+B) được tính bằng hiệu số giữa doanh thu và chi phí kế toán.
+C) được tính bằng cách điều chỉnh thu nhập ròng với các khoản mục không ảnh hưởng đến tiền mặt (như khấu hao) và thay đổi vốn lưu động.
+D) chỉ bao gồm tiền thu từ phát hành cổ phiếu và vay dài hạn.
 Trả lời: C
 
-31) Một trong những lợi ích của báo cáo lưu chuyển tiền tệ là giúp người dùng đánh giá tính linh hoạt tài chính. Câu nào sau đây mô tả đúng nhất "tính linh hoạt tài chính" (Financial flexibility)?
+31) Một trong những lợi ích của báo cáo lưu chuyển tiền tệ là giúp người dùng đánh giá tính linh hoạt tài chính (Financial flexibility). Câu nào sau đây mô tả đúng tính linh hoạt tài chính?
 A) Mức độ gần với tiền mặt của tài sản ngắn hạn.
-B) Khả năng ứng phó và thích nghi của công ty trước những khó khăn tài chính bất ngờ cũng như nắm bắt các cơ hội đầu tư mới.
-C) Khả năng thanh toán riêng các khoản nợ ngắn hạn trong 30 ngày.
-D) Tỷ số lợi nhuận ròng trên doanh thu thuần.
+B) Khả năng ứng phó và thích nghi của công ty trước những khó khăn tài chính bất ngờ cũng như tận dụng các cơ hội đầu tư mới.
+C) Khả năng trả nợ ngắn hạn khi đến hạn.
+D) Tỷ số lợi nhuận ròng trên tổng tài sản.
 Trả lời: B
 
 32) Khung khái niệm của IASB bao gồm một ràng buộc về chi phí (Cost constraint). Câu nào sau đây mô tả tốt nhất ràng buộc về chi phí?
-A) Lợi ích mang lại từ việc sử dụng thông tin phải lớn hơn chi phí bỏ ra để cung cấp và xử lý thông tin đó.
-B) Thông tin tài chính phải được cung cấp hoàn toàn miễn phí không tốn bất kỳ nguồn lực nào.
-C) Doanh nghiệp được bỏ qua mọi chuẩn mực nếu chi phí kế toán vượt quá 1% doanh thu.
-D) Chỉ các công ty niêm yết mới phải cân nhắc chi phí thông tin.
+A) Lợi ích mang lại từ việc báo cáo thông tin tài chính phải lớn hơn chi phí bỏ ra để cung cấp và sử dụng thông tin đó.
+B) Thông tin tài chính phải được cung cấp miễn phí với chi phí sản xuất bằng 0.
+C) Chi phí cung cấp thông tin không cần phải cân nhắc nếu thông tin có tính trọng yếu.
+D) Chỉ công bố thông tin khi chi phí kiểm toán thấp hơn 1% doanh thu.
 Trả lời: A
         `
       }
     };
 
-    // Nạp toàn bộ ngân hàng chương và đề thi vào DEFAULT_EXAMS ngay khi khởi tạo
+    // Nạp tự động toàn bộ ngân hàng chương vào DEFAULT_EXAMS
     (function hydrateChapterBanks() {
-      Object.values(RAW_CHAPTER_BANKS).forEach(ch => {
-        const parsedQs = smartParseExamText(ch.raw).map((q, idx) => ({
-          ...q,
-          id: idx + 1,
-          source: `${ch.shortTitle} - Câu ${idx + 1}`
-        }));
-        DEFAULT_EXAMS.push({
-          id: ch.id,
-          course: ch.course || 'Tài chính doanh nghiệp',
-          title: ch.title,
-          shortTitle: ch.shortTitle,
-          description: ch.description,
-          defaultDuration: ch.defaultDuration,
-          isCustom: false,
-          questions: parsedQs
-        });
+      Object.values(RAW_CHAPTER_BANKS).forEach(bank => {
+        const parsed = smartParseExamText(bank.raw);
+        if (parsed.length > 0) {
+          DEFAULT_EXAMS.push({
+            id: bank.id,
+            course: bank.course || 'Tài chính doanh nghiệp',
+            title: bank.title,
+            shortTitle: bank.shortTitle,
+            description: bank.description,
+            defaultDuration: bank.defaultDuration,
+            isCustom: false,
+            questions: parsed
+          });
+        }
+      });
+
+      // Thêm học phần COB2 - Đề thi KTHP Số 1 (Đủ 40 câu: I. Listening 1 trang 2 part, II. Vocabulary 20 câu, III. Reading 14 câu)
+      const cob2ReadingPassage = `
+        <div class="mb-4 p-4 bg-[#f8f9fa] border-l-4 border-[#005555] rounded-[2px] text-[13.5px] text-gray-800 leading-relaxed space-y-2.5">
+          <div class="font-bold text-[#005555] text-[14.5px]">READING PASSAGE: Navigating Market Volatility — Strategic Agility at Veridian Consumer Goods</div>
+          <p>Over the past three years, global consumer goods manufacturers have faced unprecedented supply chain disruptions and fluctuating raw material costs. Veridian Corp., a mid-sized producer of household appliances and packaged canned goods, initially struggled as its profit margins began to decelerate. Rather than accepting a permanent decline in market share, Veridian's executive board chose to restructure its operations around agile management principles.</p>
+          <p>First, the company conducted a comprehensive review of its supplier infrastructure to pinpoint recurring bottlenecks. By diversifying its vendor network and automating inventory replenishment, Veridian reduced lead times by 28% and eliminated costly production halts. Simultaneously, the firm upgraded its manufacturing lines so that standardized components could be quickly reconfigured to support product customization, allowing Veridian to capture untapped niche segments without sacrificing economies of scale.</p>
+          <p>On the financial front, Veridian avoided taking on excessive debt leverage during periods of high interest rates. Instead, it recouped capital by bundling slower-moving appliances with high-demand accessories and negotiating extended credit terms with trusted creditors. By aligning product innovation with strict financial discipline, Veridian successfully fended off aggressive low-cost substitutes and restored investor credibility.</p>
+        </div>
+      `;
+
+      const cob2De1Questions = [
+        // ===================================================================
+        // TRANG 1: I. LISTENING (Part 1: 5 câu MC + Part 2: 10 ô trống = Câu 1..6)
+        // ===================================================================
+        {
+          id: 1,
+          type: 'mc',
+          sectionTitle: 'I. LISTENING',
+          sectionSub: 'Part 1 (Audio 1: Multiple Choice) & Part 2 (Audio 2: Summary Gap-Fill)',
+          partHeader: 'Part 1: Listen to Audio 1 and choose the correct answer (A, B, C, or D).',
+          audioId: 'audio1',
+          source: 'I. Listening – Part 1 (Q1)',
+          text: '1. What was the primary reason NovaTech conducted extensive due diligence before the take-over?',
+          options: [
+            { key: 'A', text: 'To accelerate product manufacturing' },
+            { key: 'B', text: 'To uncover hidden liabilities and verify financial credibility' },
+            { key: 'C', text: 'To comply with international environmental legislation' },
+            { key: 'D', text: 'To standardize employee superannuation funds' }
+          ],
+          correct: 'B',
+          explanation: 'Audio Script 1 nêu rõ: "Without carefully inspecting the target firm\'s books, a buyer might inherit massive hidden liabilities or discover falsified financial statements after the deal closes." (Đáp án B).'
+        },
+        {
+          id: 2,
+          type: 'mc',
+          sectionTitle: 'I. LISTENING',
+          sectionSub: 'Part 1 (Audio 1: Multiple Choice) & Part 2 (Audio 2: Summary Gap-Fill)',
+          partHeader: 'Part 1: Listen to Audio 1 and choose the correct answer (A, B, C, or D).',
+          audioId: 'audio1',
+          source: 'I. Listening – Part 1 (Q2)',
+          text: '2. How did NovaTech finance the acquisition without losing control to external shareholders?',
+          options: [
+            { key: 'A', text: 'Through bootstrapping and retaining earnings' },
+            { key: 'B', text: 'By issuing high-risk financial derivatives' },
+            { key: 'C', text: 'By utilizing financial leverage and negotiating with bondholders' },
+            { key: 'D', text: 'By short selling competitor stocks on the market' }
+          ],
+          correct: 'C',
+          explanation: 'Theo Answer Key chính thức: C (By utilizing financial leverage and negotiating with bondholders).'
+        },
+        {
+          id: 3,
+          type: 'mc',
+          sectionTitle: 'I. LISTENING',
+          sectionSub: 'Part 1 (Audio 1: Multiple Choice) & Part 2 (Audio 2: Summary Gap-Fill)',
+          partHeader: 'Part 1: Listen to Audio 1 and choose the correct answer (A, B, C, or D).',
+          audioId: 'audio1',
+          source: 'I. Listening – Part 1 (Q3)',
+          text: '3. Which strategy did the company implement to fend off hostile competitors after the deal?',
+          options: [
+            { key: 'A', text: 'Bundling software services and securing exclusive patents' },
+            { key: 'B', text: 'Dumping excess canned goods and household appliances' },
+            { key: 'C', text: 'Backtracking on its core research and development budget' },
+            { key: 'D', text: 'Hovering prices just below the government threshold' }
+          ],
+          correct: 'A',
+          explanation: 'Audio Script 1: "Companies need to protect their intellectual property... bundle complementary services." (Đáp án A).'
+        },
+        {
+          id: 4,
+          type: 'mc',
+          sectionTitle: 'I. LISTENING',
+          sectionSub: 'Part 1 (Audio 1: Multiple Choice) & Part 2 (Audio 2: Summary Gap-Fill)',
+          partHeader: 'Part 1: Listen to Audio 1 and choose the correct answer (A, B, C, or D).',
+          audioId: 'audio1',
+          source: 'I. Listening – Part 1 (Q4)',
+          text: '4. According to the speaker, what happened to employee turnover following the restructuring?',
+          options: [
+            { key: 'A', text: 'It multiplied rapidly due to repetitive tasks' },
+            { key: 'B', text: 'It flattened out after the company aligned department goals' },
+            { key: 'C', text: 'It decelerated because management introduced agile workflows' },
+            { key: 'D', text: 'It remained volatile throughout the fiscal year' }
+          ],
+          correct: 'C',
+          explanation: 'Theo Answer Key chính thức: C (It decelerated because management introduced agile workflows).'
+        },
+        {
+          id: 5,
+          type: 'mc',
+          sectionTitle: 'I. LISTENING',
+          sectionSub: 'Part 1 (Audio 1: Multiple Choice) & Part 2 (Audio 2: Summary Gap-Fill)',
+          partHeader: 'Part 1: Listen to Audio 1 and choose the correct answer (A, B, C, or D).',
+          audioId: 'audio1',
+          source: 'I. Listening – Part 1 (Q5)',
+          text: '5. What is NovaTech\'s main objective for the upcoming quarter?',
+          options: [
+            { key: 'A', text: 'To recoup initial principal costs and capture untapped regional markets' },
+            { key: 'B', text: 'To falsify quarterly metrics to attract prospective creditors' },
+            { key: 'C', text: 'To lobby backbenchers to deregulate telecommunications' },
+            { key: 'D', text: 'To offset losses by terminating ongoing cross-promotion deals' }
+          ],
+          correct: 'A',
+          explanation: 'Theo Answer Key chính thức: A (To recoup initial principal costs and capture untapped regional markets).'
+        },
+        {
+          id: 6,
+          type: 'gapfill',
+          sectionTitle: 'I. LISTENING',
+          sectionSub: 'Part 1 (Audio 1: Multiple Choice) & Part 2 (Audio 2: Summary Gap-Fill)',
+          partHeader: 'Part 2: Listen to Audio 2 and complete the summary below. Write ONE WORD ONLY for each blank (1–10).',
+          audioId: 'audio2',
+          source: 'I. Listening – Part 2 (10 blanks)',
+          text: 'To stay competitive in a (1) ___________________ marketplace, modern retailers must transition away from producing strictly (2) ___________________ products. Instead, offering high levels of product (3) ___________________ allows brands to (4) ___________________ to the specific needs of a diverse (5) ___________________. Furthermore, companies can (6) ___________________ their market exposure by launching strategic (7) ___________________ campaigns with complementary brands. On the operational side, managers must closely monitor key performance (8) ___________________ to (9) ___________________ bottlenecks early and (10) ___________________ inventory efficiently before stockouts occur.',
+          blanks: ['volatile', 'identical', 'customization', 'cater', 'clientele', 'enhance', 'cross-promotion', 'metrics', 'pinpoint', 'replenish'],
+          explanation: 'Đáp án chuẩn 10 chỗ trống (mỗi chỗ 1 từ):\n(1) volatile | (2) identical | (3) customization | (4) cater | (5) clientele\n(6) enhance | (7) cross-promotion | (8) metrics | (9) pinpoint | (10) replenish'
+        },
+
+        // ===================================================================
+        // TRANG 2: II. VOCABULARY (Full 20 câu: Câu 7..26)
+        // ===================================================================
+        {
+          id: 7,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q1)',
+          text: '1. Because the startup lacked external venture capital, the founders relied on _______ to fund early product development using personal savings and initial sales.',
+          options: [
+            { key: 'A', text: 'bootstrapping' },
+            { key: 'B', text: 'short selling' },
+            { key: 'C', text: 'superannuation' },
+            { key: 'D', text: 'take-over' }
+          ],
+          correct: 'A',
+          explanation: 'Bootstrapping: tự lực khởi nghiệp bằng nguồn vốn cá nhân và doanh thu ban đầu mà không gọi vốn bên ngoài.'
+        },
+        {
+          id: 8,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q2)',
+          text: '2. All pharmaceutical suppliers must strictly _______ with international safety standards before their products are accredited for export.',
+          options: [
+            { key: 'A', text: 'enact' },
+            { key: 'B', text: 'comply' },
+            { key: 'C', text: 'falsify' },
+            { key: 'D', text: 'pinpoint' }
+          ],
+          correct: 'B',
+          explanation: 'Comply with: tuân thủ các quy định/tiêu chuẩn.'
+        },
+        {
+          id: 9,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q3)',
+          text: '3. The audit revealed that the former CFO tried to _______ accounting records by exploiting a tax loophole to hide massive corporate losses.',
+          options: [
+            { key: 'A', text: 'remediate' },
+            { key: 'B', text: 'replenish' },
+            { key: 'C', text: 'falsify' },
+            { key: 'D', text: 'complement' }
+          ],
+          correct: 'C',
+          explanation: 'Falsify accounting records: làm giả / gian lận sổ sách kế toán.'
+        },
+        {
+          id: 10,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q4)',
+          text: '4. After three quarters of rapid growth, domestic sales began to _______ as market demand reached saturation.',
+          options: [
+            { key: 'A', text: 'flatten out' },
+            { key: 'B', text: 'fend off' },
+            { key: 'C', text: 'incur' },
+            { key: 'D', text: 'venture' }
+          ],
+          correct: 'A',
+          explanation: 'Flatten out: chững lại, đi ngang sau giai đoạn tăng trưởng.'
+        },
+        {
+          id: 11,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q5)',
+          text: '5. Investing in proprietary AI algorithms gave the logistics firm a significant competitive _______ over traditional freight carriers.',
+          options: [
+            { key: 'A', text: 'deficiency' },
+            { key: 'B', text: 'edge' },
+            { key: 'C', text: 'backdown' },
+            { key: 'D', text: 'compromise' }
+          ],
+          correct: 'B',
+          explanation: 'Competitive edge: lợi thế cạnh tranh.'
+        },
+        {
+          id: 12,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q6)',
+          text: '6. Any manufacturing defect that fails to meet the exact technical _______ outlined in the contract will be rejected immediately.',
+          options: [
+            { key: 'A', text: 'specifications' },
+            { key: 'B', text: 'securities' },
+            { key: 'C', text: 'derivatives' },
+            { key: 'D', text: 'lobbies' }
+          ],
+          correct: 'A',
+          explanation: 'Technical specifications: các thông số kỹ thuật.'
+        },
+        {
+          id: 13,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q7)',
+          text: '7. To attract higher-tier corporate clients, the hotel chain introduced a _______ membership package featuring airport transfers and private lounges.',
+          options: [
+            { key: 'A', text: 'repetitive' },
+            { key: 'B', text: 'misleading' },
+            { key: 'C', text: 'premium' },
+            { key: 'D', text: 'blatant' }
+          ],
+          correct: 'C',
+          explanation: 'Premium membership package: gói hội viên cao cấp.'
+        },
+        {
+          id: 14,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q8)',
+          text: '8. If the borrower fails to pay the interest and _______ by the maturity date, the bank will declare a formal loan default.',
+          options: [
+            { key: 'A', text: 'barista' },
+            { key: 'B', text: 'principal' },
+            { key: 'C', text: 'commission' },
+            { key: 'D', text: 'exposure' }
+          ],
+          correct: 'B',
+          explanation: 'Interest and principal: tiền lãi và nợ gốc.'
+        },
+        {
+          id: 15,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q9)',
+          text: '9. High-volume factories rely on _______ assembly lines to manufacture uniform products quickly and reduce unit costs.',
+          options: [
+            { key: 'A', text: 'standardized' },
+            { key: 'B', text: 'untapped' },
+            { key: 'C', text: 'prospective' },
+            { key: 'D', text: 'volatile' }
+          ],
+          correct: 'A',
+          explanation: 'Standardized assembly lines: dây chuyền lắp ráp được tiêu chuẩn hóa.'
+        },
+        {
+          id: 16,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q10)',
+          text: '10. Strong revenue from our European division helped _______ the unexpected operating expenses incurred in North America.',
+          options: [
+            { key: 'A', text: 'decelerate' },
+            { key: 'B', text: 'oversee' },
+            { key: 'C', text: 'offset' },
+            { key: 'D', text: 'hover' }
+          ],
+          correct: 'C',
+          explanation: 'Offset expenses/losses: bù đắp chi phí hoặc thua lỗ.'
+        },
+        {
+          id: 17,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q11)',
+          text: '11. The government decided to _______ stricter environmental legislation to encourage corporate sustainability and reduce carbon footprints.',
+          options: [
+            { key: 'A', text: 'enact' },
+            { key: 'B', text: 'dump' },
+            { key: 'C', text: 'backtrack' },
+            { key: 'D', text: 'multiply' }
+          ],
+          correct: 'A',
+          explanation: 'Enact legislation: ban hành đạo luật.'
+        },
+        {
+          id: 18,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q12)',
+          text: '12. Rather than competing head-on, the two tech companies formed a partnership where their software platforms _______ each other.',
+          options: [
+            { key: 'A', text: 'cater' },
+            { key: 'B', text: 'complement' },
+            { key: 'C', text: 'utilize' },
+            { key: 'D', text: 'align' }
+          ],
+          correct: 'B',
+          explanation: 'Complement each other: bổ trợ lẫn nhau.'
+        },
+        {
+          id: 19,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q13)',
+          text: '13. When evaluating a risky investment, financial analysts measure the _______ of variance to determine asset volatility.',
+          options: [
+            { key: 'A', text: 'square root' },
+            { key: 'B', text: 'raw material' },
+            { key: 'C', text: 'backflip' },
+            { key: 'D', text: 'binding' }
+          ],
+          correct: 'A',
+          explanation: 'Square root of variance: căn bậc hai của phương sai (tức độ lệch chuẩn - standard deviation).'
+        },
+        {
+          id: 20,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q14)',
+          text: '14. Before launching the new espresso machine, the company trained every _______ to ensure consistent beverage quality.',
+          options: [
+            { key: 'A', text: 'creditor' },
+            { key: 'B', text: 'bondholder' },
+            { key: 'C', text: 'barista' },
+            { key: 'D', text: 'backbencher' }
+          ],
+          correct: 'C',
+          explanation: 'Barista: nhân viên pha chế cà phê.'
+        },
+        {
+          id: 21,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q15)',
+          text: '15. The advertising regulator fined the brand for making _______ claims that exaggerated the battery life of its household appliances.',
+          options: [
+            { key: 'A', text: 'accredited' },
+            { key: 'B', text: 'misleading' },
+            { key: 'C', text: 'identical' },
+            { key: 'D', text: 'agile' }
+          ],
+          correct: 'B',
+          explanation: 'Misleading claims: những tuyên bố quảng cáo gây hiểu lầm / sai sự thật.'
+        },
+        {
+          id: 22,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q16)',
+          text: '16. Before finalizing the cross-border merger, our legal and financial teams spent three months conducting thorough _______ to verify all contracts and tax filings.',
+          options: [
+            { key: 'A', text: 'due diligence' },
+            { key: 'B', text: 'short selling' },
+            { key: 'C', text: 'cross-promotion' },
+            { key: 'D', text: 'superannuation' }
+          ],
+          correct: 'A',
+          explanation: 'Due diligence: thẩm định chi tiết về tài chính, pháp lý và vận hành trước khi M&A.'
+        },
+        {
+          id: 23,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q17)',
+          text: '17. By _______ cloud storage with cybersecurity protection into a single subscription, the software vendor increased average revenue per user.',
+          options: [
+            { key: 'A', text: 'dumping' },
+            { key: 'B', text: 'bundling' },
+            { key: 'C', text: 'backtracking' },
+            { key: 'D', text: 'hovering' }
+          ],
+          correct: 'B',
+          explanation: 'Bundling: bán kèm / gộp nhiều sản phẩm hoặc dịch vụ thành một gói trọn gói.'
+        },
+        {
+          id: 24,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q18)',
+          text: '18. Market analysts believe that rural Southeast Asia represents a vast _______ market with millions of first-time digital banking users.',
+          options: [
+            { key: 'A', text: 'untapped' },
+            { key: 'B', text: 'blatant' },
+            { key: 'C', text: 'repetitive' },
+            { key: 'D', text: 'identical' }
+          ],
+          correct: 'A',
+          explanation: 'Untapped market: thị trường tiềm năng chưa được khai phá.'
+        },
+        {
+          id: 25,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q19)',
+          text: '19. Automated warehouse sensors alert the procurement team whenever stock levels fall below the threshold so they can _______ supplies immediately.',
+          options: [
+            { key: 'A', text: 'recoup' },
+            { key: 'B', text: 'replenish' },
+            { key: 'C', text: 'fend off' },
+            { key: 'D', text: 'falsify' }
+          ],
+          correct: 'B',
+          explanation: 'Replenish supplies/inventory: bổ sung lại hàng tồn kho.'
+        },
+        {
+          id: 26,
+          type: 'mc',
+          sectionTitle: 'II. VOCABULARY',
+          sectionSub: 'Business Concepts & Terminology (20 Questions)',
+          partHeader: 'Choose the best word or phrase (A, B, C, or D) to complete each sentence.',
+          source: 'II. Vocabulary (Q20)',
+          text: '20. Strong financial _______ is essential for attracting institutional investors who demand transparent governance and reliable earnings reports.',
+          options: [
+            { key: 'A', text: 'credibility' },
+            { key: 'B', text: 'bottleneck' },
+            { key: 'C', text: 'loophole' },
+            { key: 'D', text: 'turnover' }
+          ],
+          correct: 'A',
+          explanation: 'Financial credibility: uy tín / độ tin cậy về tài chính.'
+        },
+
+        // ===================================================================
+        // TRANG 3: III. READING (Full 14 câu: 6 câu Multiple Choice + 8 câu T/F/NG = Câu 27..40)
+        // ===================================================================
+        {
+          id: 27,
+          type: 'mc',
+          sectionTitle: 'III. READING',
+          sectionSub: 'Part 1: Multiple Choice (6 Questions) & Part 2: TRUE / FALSE / NOT GIVEN (8 Questions)',
+          partHeader: 'Part 1: Choose the correct answer (A, B, C, or D) based on the reading passage.',
+          passageHtml: cob2ReadingPassage,
+          source: 'III. Reading – Part 1 (Q1)',
+          text: '1. What initially caused Veridian Corp.\'s profit margins to decelerate?',
+          options: [
+            { key: 'A', text: 'Blatant accounting fraud by senior executives' },
+            { key: 'B', text: 'Supply chain disruptions and volatile raw material costs' },
+            { key: 'C', text: 'High employee turnover in overseas factories' },
+            { key: 'D', text: 'Strict government regulations on canned goods' }
+          ],
+          correct: 'B',
+          explanation: 'Đoạn 1: "global consumer goods manufacturers have faced unprecedented supply chain disruptions and fluctuating raw material costs. Veridian Corp. ... initially struggled as its profit margins began to decelerate."'
+        },
+        {
+          id: 28,
+          type: 'mc',
+          sectionTitle: 'III. READING',
+          sectionSub: 'Part 1: Multiple Choice (6 Questions) & Part 2: TRUE / FALSE / NOT GIVEN (8 Questions)',
+          partHeader: 'Part 1: Choose the correct answer (A, B, C, or D) based on the reading passage.',
+          passageHtml: cob2ReadingPassage,
+          source: 'III. Reading – Part 1 (Q2)',
+          text: '2. How did Veridian achieve product customization without losing economies of scale?',
+          options: [
+            { key: 'A', text: 'By outsourcing all production to foreign contractors' },
+            { key: 'B', text: 'By abandoning standardized components completely' },
+            { key: 'C', text: 'By upgrading lines to reconfigure standardized parts quickly' },
+            { key: 'D', text: 'By raising retail prices to a luxury premium tier' }
+          ],
+          correct: 'C',
+          explanation: 'Đoạn 2: "the firm upgraded its manufacturing lines so that standardized components could be quickly reconfigured to support product customization... without sacrificing economies of scale."'
+        },
+        {
+          id: 29,
+          type: 'mc',
+          sectionTitle: 'III. READING',
+          sectionSub: 'Part 1: Multiple Choice (6 Questions) & Part 2: TRUE / FALSE / NOT GIVEN (8 Questions)',
+          partHeader: 'Part 1: Choose the correct answer (A, B, C, or D) based on the reading passage.',
+          passageHtml: cob2ReadingPassage,
+          source: 'III. Reading – Part 1 (Q3)',
+          text: '3. Which financial approach did Veridian use to strengthen its cash position?',
+          options: [
+            { key: 'A', text: 'Increasing high-interest debt leverage' },
+            { key: 'B', text: 'Issuing new convertible securities to bondholders' },
+            { key: 'C', text: 'Bundling slow-moving items and negotiating creditor terms' },
+            { key: 'D', text: 'Short selling competitor shares during market downturns' }
+          ],
+          correct: 'C',
+          explanation: 'Đoạn 3: "it recouped capital by bundling slower-moving appliances with high-demand accessories and negotiating extended credit terms with trusted creditors."'
+        },
+        {
+          id: 30,
+          type: 'mc',
+          sectionTitle: 'III. READING',
+          sectionSub: 'Part 1: Multiple Choice (6 Questions) & Part 2: TRUE / FALSE / NOT GIVEN (8 Questions)',
+          partHeader: 'Part 1: Choose the correct answer (A, B, C, or D) based on the reading passage.',
+          passageHtml: cob2ReadingPassage,
+          source: 'III. Reading – Part 1 (Q4)',
+          text: '4. What was the ultimate outcome of Veridian\'s strategic transformation?',
+          options: [
+            { key: 'A', text: 'It exited the household appliance market entirely' },
+            { key: 'B', text: 'It fended off low-cost substitutes and regained investor credibility' },
+            { key: 'C', text: 'It merged with a larger multinational conglomerate' },
+            { key: 'D', text: 'Its revenue leveled off at a historic low' }
+          ],
+          correct: 'B',
+          explanation: 'Câu cuối bài đọc: "Veridian successfully fended off aggressive low-cost substitutes and restored investor credibility."'
+        },
+        {
+          id: 31,
+          type: 'mc',
+          sectionTitle: 'III. READING',
+          sectionSub: 'Part 1: Multiple Choice (6 Questions) & Part 2: TRUE / FALSE / NOT GIVEN (8 Questions)',
+          partHeader: 'Part 1: Choose the correct answer (A, B, C, or D) based on the reading passage.',
+          passageHtml: cob2ReadingPassage,
+          source: 'III. Reading – Part 1 (Q5)',
+          text: '5. Why did Veridian conduct a comprehensive review of its supplier infrastructure?',
+          options: [
+            { key: 'A', text: 'To identify and eliminate recurring operational bottlenecks' },
+            { key: 'B', text: 'To prepare for an immediate hostile take-over of its vendors' },
+            { key: 'C', text: 'To replace all domestic suppliers with a single overseas factory' },
+            { key: 'D', text: 'To reduce the variety of accessories offered to retail customers' }
+          ],
+          correct: 'A',
+          explanation: 'Đoạn 2: "First, the company conducted a comprehensive review of its supplier infrastructure to pinpoint recurring bottlenecks."'
+        },
+        {
+          id: 32,
+          type: 'mc',
+          sectionTitle: 'III. READING',
+          sectionSub: 'Part 1: Multiple Choice (6 Questions) & Part 2: TRUE / FALSE / NOT GIVEN (8 Questions)',
+          partHeader: 'Part 1: Choose the correct answer (A, B, C, or D) based on the reading passage.',
+          passageHtml: cob2ReadingPassage,
+          source: 'III. Reading – Part 1 (Q6)',
+          text: '6. What does the phrase "untapped niche segments" in Paragraph 2 refer to?',
+          options: [
+            { key: 'A', text: 'Saturated mass-market product categories with declining demand' },
+            { key: 'B', text: 'Specialized customer groups that had not yet been served by the company' },
+            { key: 'C', text: 'Defective appliances returned by dissatisfied consumers' },
+            { key: 'D', text: 'Government-regulated utility monopolies' }
+          ],
+          correct: 'B',
+          explanation: 'Untapped niche segments nghĩa là các phân khúc thị trường ngách chuyên biệt chưa được khai thác.'
+        },
+        {
+          id: 33,
+          type: 'mc',
+          sectionTitle: 'III. READING',
+          sectionSub: 'Part 1: Multiple Choice (6 Questions) & Part 2: TRUE / FALSE / NOT GIVEN (8 Questions)',
+          partHeader: 'Part 2: Decide whether each statement is TRUE (T), FALSE (F), or NOT GIVEN (NG).',
+          passageHtml: cob2ReadingPassage,
+          source: 'III. Reading – Part 2: T/F/NG (Q7)',
+          text: '7. "Veridian Corp. operates exclusively in the luxury electronics sector."',
+          options: [
+            { key: 'A', text: 'TRUE (T)' },
+            { key: 'B', text: 'FALSE (F)' },
+            { key: 'C', text: 'NOT GIVEN (NG)' }
+          ],
+          correct: 'B',
+          explanation: 'FALSE (F): Bài đọc nêu Veridian là nhà sản xuất quy mô vừa các thiết bị gia dụng và thực phẩm đóng hộp ("a mid-sized producer of household appliances and packaged canned goods").'
+        },
+        {
+          id: 34,
+          type: 'mc',
+          sectionTitle: 'III. READING',
+          sectionSub: 'Part 1: Multiple Choice (6 Questions) & Part 2: TRUE / FALSE / NOT GIVEN (8 Questions)',
+          partHeader: 'Part 2: Decide whether each statement is TRUE (T), FALSE (F), or NOT GIVEN (NG).',
+          passageHtml: cob2ReadingPassage,
+          source: 'III. Reading – Part 2: T/F/NG (Q8)',
+          text: '8. "Automating inventory replenishment helped Veridian cut lead times by nearly thirty percent."',
+          options: [
+            { key: 'A', text: 'TRUE (T)' },
+            { key: 'B', text: 'FALSE (F)' },
+            { key: 'C', text: 'NOT GIVEN (NG)' }
+          ],
+          correct: 'A',
+          explanation: 'TRUE (T): Đoạn 2 nêu rõ: "By diversifying its vendor network and automating inventory replenishment, Veridian reduced lead times by 28%" (gần 30%).'
+        },
+        {
+          id: 35,
+          type: 'mc',
+          sectionTitle: 'III. READING',
+          sectionSub: 'Part 1: Multiple Choice (6 Questions) & Part 2: TRUE / FALSE / NOT GIVEN (8 Questions)',
+          partHeader: 'Part 2: Decide whether each statement is TRUE (T), FALSE (F), or NOT GIVEN (NG).',
+          passageHtml: cob2ReadingPassage,
+          source: 'III. Reading – Part 2: T/F/NG (Q9)',
+          text: '9. "Veridian filed three new international patents for its reconfigured assembly lines."',
+          options: [
+            { key: 'A', text: 'TRUE (T)' },
+            { key: 'B', text: 'FALSE (F)' },
+            { key: 'C', text: 'NOT GIVEN (NG)' }
+          ],
+          correct: 'C',
+          explanation: 'NOT GIVEN (NG): Bài đọc không đề cập đến việc đăng ký bằng sáng chế quốc tế nào.'
+        },
+        {
+          id: 36,
+          type: 'mc',
+          sectionTitle: 'III. READING',
+          sectionSub: 'Part 1: Multiple Choice (6 Questions) & Part 2: TRUE / FALSE / NOT GIVEN (8 Questions)',
+          partHeader: 'Part 2: Decide whether each statement is TRUE (T), FALSE (F), or NOT GIVEN (NG).',
+          passageHtml: cob2ReadingPassage,
+          source: 'III. Reading – Part 2: T/F/NG (Q10)',
+          text: '10. "During high interest rates, Veridian minimized its reliance on debt leverage."',
+          options: [
+            { key: 'A', text: 'TRUE (T)' },
+            { key: 'B', text: 'FALSE (F)' },
+            { key: 'C', text: 'NOT GIVEN (NG)' }
+          ],
+          correct: 'A',
+          explanation: 'TRUE (T): Đoạn 3 nêu: "Veridian avoided taking on excessive debt leverage during periods of high interest rates."'
+        },
+        {
+          id: 37,
+          type: 'mc',
+          sectionTitle: 'III. READING',
+          sectionSub: 'Part 1: Multiple Choice (6 Questions) & Part 2: TRUE / FALSE / NOT GIVEN (8 Questions)',
+          partHeader: 'Part 2: Decide whether each statement is TRUE (T), FALSE (F), or NOT GIVEN (NG).',
+          passageHtml: cob2ReadingPassage,
+          source: 'III. Reading – Part 2: T/F/NG (Q11)',
+          text: '11. "Veridian\'s creditors refused to extend payment deadlines during the restructuring."',
+          options: [
+            { key: 'A', text: 'TRUE (T)' },
+            { key: 'B', text: 'FALSE (F)' },
+            { key: 'C', text: 'NOT GIVEN (NG)' }
+          ],
+          correct: 'B',
+          explanation: 'FALSE (F): Trái ngược với bài đọc ("negotiating extended credit terms with trusted creditors").'
+        },
+        {
+          id: 38,
+          type: 'mc',
+          sectionTitle: 'III. READING',
+          sectionSub: 'Part 1: Multiple Choice (6 Questions) & Part 2: TRUE / FALSE / NOT GIVEN (8 Questions)',
+          partHeader: 'Part 2: Decide whether each statement is TRUE (T), FALSE (F), or NOT GIVEN (NG).',
+          passageHtml: cob2ReadingPassage,
+          source: 'III. Reading – Part 2: T/F/NG (Q12)',
+          text: '12. "Combining financial discipline with innovation helped Veridian defend against cheaper rival products."',
+          options: [
+            { key: 'A', text: 'TRUE (T)' },
+            { key: 'B', text: 'FALSE (F)' },
+            { key: 'C', text: 'NOT GIVEN (NG)' }
+          ],
+          correct: 'A',
+          explanation: 'TRUE (T): Câu cuối bài đọc: "By aligning product innovation with strict financial discipline, Veridian successfully fended off aggressive low-cost substitutes".'
+        },
+        {
+          id: 39,
+          type: 'mc',
+          sectionTitle: 'III. READING',
+          sectionSub: 'Part 1: Multiple Choice (6 Questions) & Part 2: TRUE / FALSE / NOT GIVEN (8 Questions)',
+          partHeader: 'Part 2: Decide whether each statement is TRUE (T), FALSE (F), or NOT GIVEN (NG).',
+          passageHtml: cob2ReadingPassage,
+          source: 'III. Reading – Part 2: T/F/NG (Q13)',
+          text: '13. "Veridian\'s executive board decided to accept a permanent decline in market share rather than change its operations."',
+          options: [
+            { key: 'A', text: 'TRUE (T)' },
+            { key: 'B', text: 'FALSE (F)' },
+            { key: 'C', text: 'NOT GIVEN (NG)' }
+          ],
+          correct: 'B',
+          explanation: 'FALSE (F): Đoạn 1 nêu rõ: "Rather than accepting a permanent decline in market share, Veridian\'s executive board chose to restructure its operations around agile management principles."'
+        },
+        {
+          id: 40,
+          type: 'mc',
+          sectionTitle: 'III. READING',
+          sectionSub: 'Part 1: Multiple Choice (6 Questions) & Part 2: TRUE / FALSE / NOT GIVEN (8 Questions)',
+          partHeader: 'Part 2: Decide whether each statement is TRUE (T), FALSE (F), or NOT GIVEN (NG).',
+          passageHtml: cob2ReadingPassage,
+          source: 'III. Reading – Part 2: T/F/NG (Q14)',
+          text: '14. "Over the past three years, Veridian expanded its retail stores into twenty European countries."',
+          options: [
+            { key: 'A', text: 'TRUE (T)' },
+            { key: 'B', text: 'FALSE (F)' },
+            { key: 'C', text: 'NOT GIVEN (NG)' }
+          ],
+          correct: 'C',
+          explanation: 'NOT GIVEN (NG): Bài đọc không hề đề cập đến việc mở rộng cửa hàng bán lẻ sang 20 quốc gia châu Âu.'
+        }
+      ];
+
+      DEFAULT_EXAMS.push({
+        id: 'cob2-de-kthp-1',
+        course: 'COB2',
+        title: 'Đề thi KTHP COB2 - Đề số 1 (40 câu • 3 Trang phần thi chuẩn)',
+        shortTitle: 'COB2 - Đề thi KTHP Số 1 (40 câu)',
+        description: '40 câu đầy đủ 3 phần: Trang 1 I. Listening (Part 1 + Part 2 & 2 Audio) • Trang 2 II. Vocabulary (20 câu) • Trang 3 III. Reading (14 câu)',
+        defaultDuration: 60,
+        isCustom: false,
+        questions: cob2De1Questions
       });
     })();
 
